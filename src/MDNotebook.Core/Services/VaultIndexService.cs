@@ -10,6 +10,10 @@ namespace Com.MdNotebook.Core.Services;
 
 public sealed class VaultIndexService
 {
+    // Bump this whenever the index schema changes. A mismatch safely rebuilds the
+    // index from the vault files, so no migration logic is required.
+    private const int SchemaVersion = 2;
+
     private readonly VaultService _vaultService;
     private readonly MarkdownParserService _parser;
     private readonly ILogger<VaultIndexService> _logger;
@@ -54,24 +58,30 @@ public sealed class VaultIndexService
             var diskPaths = _vaultService.GetAllMarkdownRelativePaths()
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            var existingNotes = await db.Notes.ToListAsync(cancellationToken).ConfigureAwait(false);
-            var existingMap = existingNotes.ToDictionary(n => n.RelativePath, StringComparer.OrdinalIgnoreCase);
+            // Only load the lightweight columns needed for change detection; the
+            // full content of every note must not be materialised just to compare
+            // timestamps.
+            var existingIndex = await db.Notes.AsNoTracking()
+                .Select(n => new { n.RelativePath, n.LastWriteTicksUtc })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            var existingMap = existingIndex.ToDictionary(n => n.RelativePath, StringComparer.OrdinalIgnoreCase);
 
             // Remove deleted notes
-            var deletedPaths = existingNotes
+            var deletedPaths = existingIndex
                 .Where(n => !diskPaths.Contains(n.RelativePath))
                 .Select(n => n.RelativePath)
                 .ToList();
 
             if (deletedPaths.Count > 0)
             {
-                db.Notes.RemoveRange(existingNotes.Where(n => deletedPaths.Contains(n.RelativePath)));
+                db.Notes.RemoveRange(db.Notes.Where(n => deletedPaths.Contains(n.RelativePath)));
                 db.Links.RemoveRange(db.Links.Where(l => deletedPaths.Contains(l.SourceRelativePath)));
                 db.Tags.RemoveRange(db.Tags.Where(t => deletedPaths.Contains(t.NoteRelativePath)));
             }
 
-            // Add or update changed notes
-            var changedNotes = new List<IndexedNoteEntity>();
+            // Load full entities only for the notes that actually changed.
+            var changedPaths = new List<string>();
             foreach (var relPath in diskPaths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -83,27 +93,36 @@ public sealed class VaultIndexService
                     continue;
                 }
 
-                var content = await _vaultService.ReadNoteAsync(relPath, cancellationToken).ConfigureAwait(false);
-                var upserted = UpsertNoteInContext(db, relPath, content, writeTicks, existing);
-                changedNotes.Add(upserted);
+                changedPaths.Add(relPath);
             }
 
+            var changedEntities = changedPaths.Count == 0
+                ? new Dictionary<string, IndexedNoteEntity>(StringComparer.OrdinalIgnoreCase)
+                : (await db.Notes
+                    .Where(n => changedPaths.Contains(n.RelativePath))
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false))
+                    .ToDictionary(n => n.RelativePath, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var relPath in changedPaths)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var fullPath = _vaultService.GetFullPath(relPath);
+                var writeTicks = File.GetLastWriteTimeUtc(fullPath).Ticks;
+                var content = await _vaultService.ReadNoteAsync(relPath, cancellationToken).ConfigureAwait(false);
+                changedEntities.TryGetValue(relPath, out var existing);
+                UpsertNoteInContext(db, relPath, content, writeTicks, existing);
+            }
+
+            // Triggers keep NotesFts in sync with Notes, so no manual FTS writes
+            // are required here.
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
-            // Sync FTS5 index
-            foreach (var deletedPath in deletedPaths)
-            {
-                await db.Database.ExecuteSqlInterpolatedAsync(
-                    $"DELETE FROM NotesFts WHERE RelativePath = {deletedPath}",
-                    cancellationToken).ConfigureAwait(false);
-            }
-
-            foreach (var note in changedNotes)
-            {
-                await UpsertFtsRowAsync(db, note, cancellationToken).ConfigureAwait(false);
-            }
-
             await EnsureFtsBackfilledAsync(db, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -135,9 +154,12 @@ public sealed class VaultIndexService
                 .FirstOrDefaultAsync(n => n.RelativePath == relativePath, cancellationToken)
                 .ConfigureAwait(false);
 
-            var upserted = UpsertNoteInContext(db, relativePath, content, writeTicks, existing);
+            UpsertNoteInContext(db, relativePath, content, writeTicks, existing);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-            await UpsertFtsRowAsync(db, upserted, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -173,6 +195,36 @@ public sealed class VaultIndexService
             .ToList();
     }
 
+    public async Task<NoteSummary?> GetNoteSummaryAsync(
+        string relativePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(_currentDbPath) || string.IsNullOrWhiteSpace(relativePath))
+        {
+            return null;
+        }
+
+        await using var db = new VaultIndexDbContext(_currentDbPath);
+        var note = await db.Notes.AsNoTracking()
+            .Where(n => n.RelativePath == relativePath)
+            .Select(n => new { n.RelativePath, n.NoteName, n.Title, n.AliasesCsv })
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (note is null)
+        {
+            return null;
+        }
+
+        return new NoteSummary(
+            note.RelativePath,
+            note.NoteName,
+            string.IsNullOrEmpty(note.Title) ? note.NoteName : note.Title,
+            string.IsNullOrWhiteSpace(note.AliasesCsv)
+                ? []
+                : note.AliasesCsv.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    }
+
     public async Task<List<BacklinkItem>> GetBacklinksAsync(
         string targetRelativePath,
         bool includeUnlinkedMentions = true,
@@ -190,9 +242,9 @@ public sealed class VaultIndexService
 
         await using var db = new VaultIndexDbContext(_currentDbPath);
         var matchedLinks = await db.Links.AsNoTracking()
-            .Where(l => EF.Functions.Collate(l.SourceRelativePath, "NOCASE") != targetRelativePath &&
-                        (EF.Functions.Collate(l.TargetName, "NOCASE") == targetName ||
-                         EF.Functions.Collate(l.TargetName, "NOCASE") == targetPathNoExt))
+            .Where(l => l.SourceRelativePath != targetRelativePath &&
+                        (l.TargetName == targetName ||
+                         l.TargetName == targetPathNoExt))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
@@ -330,21 +382,30 @@ public sealed class VaultIndexService
             for (var i = 0; i < lines.Length; i++)
             {
                 var line = lines[i];
+                var display = line.Trim();
+                var leadingTrim = line.Length - line.TrimStart().Length;
+                var rawIndex = -1;
+                var rawLength = 0;
                 if (regex is not null)
                 {
                     var m = regex.Match(line);
                     if (m.Success)
                     {
-                        matchedLines.Add(new SearchMatchLine(i + 1, line.Trim(), m.Index, m.Length));
+                        rawIndex = m.Index;
+                        rawLength = m.Length;
                     }
                 }
                 else
                 {
-                    var idx = line.IndexOf(query, comparison);
-                    if (idx >= 0)
-                    {
-                        matchedLines.Add(new SearchMatchLine(i + 1, line.Trim(), idx, query.Length));
-                    }
+                    rawIndex = line.IndexOf(query, comparison);
+                    rawLength = query.Length;
+                }
+
+                if (rawIndex >= 0)
+                {
+                    var displayStart = Math.Clamp(rawIndex - leadingTrim, 0, display.Length);
+                    var displayLength = Math.Clamp(rawLength, 0, display.Length - displayStart);
+                    matchedLines.Add(new SearchMatchLine(i + 1, display, displayStart, displayLength));
                 }
 
                 if (matchedLines.Count >= 10)
@@ -353,7 +414,12 @@ public sealed class VaultIndexService
                 }
             }
 
-            if (matchedLines.Count > 0 || note.NoteName.Contains(query, comparison))
+            if (matchedLines.Count == 0 && note.NoteName.Contains(query, comparison))
+            {
+                matchedLines.Add(new SearchMatchLine(1, string.IsNullOrEmpty(note.Title) ? note.NoteName : note.Title, 0, 0));
+            }
+
+            if (matchedLines.Count > 0)
             {
                 results.Add(new SearchResultItem
                 {
@@ -477,7 +543,7 @@ public sealed class VaultIndexService
             var normalizedTag = tagFilter.Trim().TrimStart('#');
             var tagPrefixPattern = EscapeLikePattern(normalizedTag) + "/%";
             var allowedPaths = await db.Tags.AsNoTracking()
-                .Where(t => EF.Functions.Collate(t.Tag, "NOCASE") == normalizedTag ||
+                .Where(t => t.Tag == normalizedTag ||
                             EF.Functions.Like(t.Tag, tagPrefixPattern, "\\"))
                 .Select(t => t.NoteRelativePath)
                 .Distinct()
@@ -532,7 +598,7 @@ public sealed class VaultIndexService
         IQueryable<IndexedNoteEntity> queryable = db.Notes.AsNoTracking();
         if (!string.IsNullOrEmpty(excludeRelativePath))
         {
-            queryable = queryable.Where(n => EF.Functions.Collate(n.RelativePath, "NOCASE") != excludeRelativePath);
+            queryable = queryable.Where(n => n.RelativePath != excludeRelativePath);
         }
 
         var candidatePaths = await TryQueryFtsRelativePathsAsync(db, text, cancellationToken).ConfigureAwait(false);
@@ -573,6 +639,10 @@ public sealed class VaultIndexService
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "FTS5 查詢回退至 LIKE：{Query}", text);
@@ -602,21 +672,19 @@ public sealed class VaultIndexService
                 .ConfigureAwait(false))
                 .ToDictionary(n => n.RelativePath, StringComparer.OrdinalIgnoreCase);
 
-            var upsertedNotes = new List<IndexedNoteEntity>(updates.Count);
             foreach (var (relPath, updatedContent) in updates)
             {
                 var fullPath = _vaultService.GetFullPath(relPath);
                 var writeTicks = File.Exists(fullPath) ? File.GetLastWriteTimeUtc(fullPath).Ticks : DateTime.UtcNow.Ticks;
                 existingMap.TryGetValue(relPath, out var existing);
-                upsertedNotes.Add(UpsertNoteInContext(db, relPath, updatedContent, writeTicks, existing));
+                UpsertNoteInContext(db, relPath, updatedContent, writeTicks, existing);
             }
 
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-
-            foreach (var note in upsertedNotes)
-            {
-                await UpsertFtsRowAsync(db, note, cancellationToken).ConfigureAwait(false);
-            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -635,27 +703,59 @@ public sealed class VaultIndexService
             return;
         }
 
+        // Detect an incompatible/older index schema. The index is fully derived
+        // from vault files, so rebuilding it is safe and cheap relative to the
+        // cost of supporting migrations.
+        var schemaVersion = await db.Database
+            .SqlQuery<int>($"SELECT user_version AS Value FROM pragma_user_version")
+            .FirstAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (schemaVersion != SchemaVersion)
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "DROP TABLE IF EXISTS NotesFts; DROP TABLE IF EXISTS Links; DROP TABLE IF EXISTS Tags; DROP TABLE IF EXISTS Notes;",
+                cancellationToken).ConfigureAwait(false);
+        }
+
         await db.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         await db.Database.ExecuteSqlRawAsync(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
             cancellationToken).ConfigureAwait(false);
-        await db.Database.ExecuteSqlRawAsync(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS NotesFts USING fts5(RelativePath UNINDEXED, NoteName, Title, Content, tokenize='trigram');",
-            cancellationToken).ConfigureAwait(false);
-        _initializedDbPath = _currentDbPath;
-    }
 
-    private static async Task UpsertFtsRowAsync(
-        VaultIndexDbContext db,
-        IndexedNoteEntity note,
-        CancellationToken cancellationToken)
-    {
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"DELETE FROM NotesFts WHERE RelativePath = {note.RelativePath}",
+        // NotesFts mirrors the Notes table (external content) and is maintained by
+        // triggers, avoiding a duplicated copy of every note's full content.
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS NotesFts USING fts5(
+                RelativePath UNINDEXED, NoteName, Title, Content,
+                content='Notes', tokenize='trigram');
+            CREATE TRIGGER IF NOT EXISTS Notes_fts_ai AFTER INSERT ON Notes BEGIN
+                INSERT INTO NotesFts(rowid, RelativePath, NoteName, Title, Content)
+                VALUES (new.Id, new.RelativePath, new.NoteName, new.Title, new.Content);
+            END;
+            CREATE TRIGGER IF NOT EXISTS Notes_fts_ad AFTER DELETE ON Notes BEGIN
+                INSERT INTO NotesFts(NotesFts, rowid, RelativePath, NoteName, Title, Content)
+                VALUES ('delete', old.Id, old.RelativePath, old.NoteName, old.Title, old.Content);
+            END;
+            CREATE TRIGGER IF NOT EXISTS Notes_fts_au AFTER UPDATE ON Notes BEGIN
+                INSERT INTO NotesFts(NotesFts, rowid, RelativePath, NoteName, Title, Content)
+                VALUES ('delete', old.Id, old.RelativePath, old.NoteName, old.Title, old.Content);
+                INSERT INTO NotesFts(rowid, RelativePath, NoteName, Title, Content)
+                VALUES (new.Id, new.RelativePath, new.NoteName, new.Title, new.Content);
+            END;
+            """,
             cancellationToken).ConfigureAwait(false);
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"INSERT INTO NotesFts(RelativePath, NoteName, Title, Content) VALUES ({note.RelativePath}, {note.NoteName}, {note.Title}, {note.Content})",
-            cancellationToken).ConfigureAwait(false);
+
+        if (schemaVersion != SchemaVersion)
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                $"PRAGMA user_version={SchemaVersion};",
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        await EnsureFtsBackfilledAsync(db, cancellationToken).ConfigureAwait(false);
+        _initializedDbPath = _currentDbPath;
     }
 
     private static async Task EnsureFtsBackfilledAsync(VaultIndexDbContext db, CancellationToken cancellationToken)
@@ -674,7 +774,7 @@ public sealed class VaultIndexService
         if (ftsCount == 0)
         {
             await db.Database.ExecuteSqlRawAsync(
-                "INSERT INTO NotesFts(RelativePath, NoteName, Title, Content) SELECT RelativePath, NoteName, Title, Content FROM Notes;",
+                "INSERT INTO NotesFts(NotesFts) VALUES('rebuild');",
                 cancellationToken).ConfigureAwait(false);
         }
     }
@@ -734,6 +834,7 @@ public sealed class VaultIndexService
         bool includeOrphans = true,
         bool includeUnresolved = true,
         string? tagFilter = null,
+        string? folderFilter = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(_currentDbPath))
@@ -765,6 +866,13 @@ public sealed class VaultIndexService
                 tagsByNote.TryGetValue(n.RelativePath, out var noteTags) &&
                 noteTags.Any(t => t.Equals(cleaned, StringComparison.OrdinalIgnoreCase) ||
                                   t.StartsWith(cleaned + "/", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+
+        if (!string.IsNullOrWhiteSpace(folderFilter))
+        {
+            var prefix = folderFilter.Trim().Trim('/').Replace('\\', '/') + "/";
+            notes = notes.Where(n => n.RelativePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
 
@@ -845,45 +953,216 @@ public sealed class VaultIndexService
         return new GraphData { Nodes = graphNodes, Edges = graphEdges };
     }
 
+    /// <summary>
+    /// Returns the notes that contain a wiki-link pointing at <paramref name="noteName"/>.
+    /// Returns <c>null</c> when the index is unavailable (callers should fall back to a full scan).
+    /// </summary>
+    public async Task<List<string>?> GetNotesReferencingNameAsync(
+        string noteName,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(_currentDbPath) || string.IsNullOrWhiteSpace(noteName))
+        {
+            return null;
+        }
+
+        await using var db = new VaultIndexDbContext(_currentDbPath);
+        return await db.Links.AsNoTracking()
+            .Where(l => l.TargetName == noteName)
+            .Select(l => l.SourceRelativePath)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<GraphData> GetLocalGraphAsync(
         string centerRelativePath,
         int depth = 1,
         CancellationToken cancellationToken = default)
     {
-        var fullGraph = await GetGlobalGraphAsync(includeOrphans: true, includeUnresolved: true, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
-
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { centerRelativePath };
-        var frontier = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { centerRelativePath };
-
-        var maxDepth = Math.Clamp(depth, 1, 3);
-        for (var step = 0; step < maxDepth; step++)
+        if (string.IsNullOrEmpty(_currentDbPath) || string.IsNullOrWhiteSpace(centerRelativePath))
         {
-            var next = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var edge in fullGraph.Edges)
-            {
-                if (frontier.Contains(edge.SourceId) && visited.Add(edge.TargetId))
-                {
-                    next.Add(edge.TargetId);
-                }
-                else if (frontier.Contains(edge.TargetId) && visited.Add(edge.SourceId))
-                {
-                    next.Add(edge.SourceId);
-                }
-            }
-
-            frontier = next;
-            if (frontier.Count == 0)
-            {
-                break;
-            }
+            return new GraphData();
         }
 
-        return new GraphData
+        await using var db = new VaultIndexDbContext(_currentDbPath);
+
+        // A lightweight note name/path map is all that is needed to resolve link
+        // targets; the previous implementation materialised every note, link and
+        // tag by building the whole global graph first.
+        var notePairs = await db.Notes.AsNoTracking()
+            .Select(n => new { n.RelativePath, n.NoteName })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var noteNameByPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var pathByName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var pathByRelNoExt = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var note in notePairs)
         {
-            Nodes = fullGraph.Nodes.Where(n => visited.Contains(n.Id)).ToList(),
-            Edges = fullGraph.Edges.Where(e => visited.Contains(e.SourceId) && visited.Contains(e.TargetId)).ToList(),
-        };
+            noteNameByPath[note.RelativePath] = note.NoteName;
+            pathByName.TryAdd(note.NoteName, note.RelativePath);
+            var relNoExt = note.RelativePath.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                ? note.RelativePath[..^3]
+                : note.RelativePath;
+            pathByRelNoExt.TryAdd(relNoExt, note.RelativePath);
+        }
+
+        if (!noteNameByPath.ContainsKey(centerRelativePath))
+        {
+            return new GraphData();
+        }
+
+        var edgeSet = new HashSet<(string Source, string Target)>();
+        var visitedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { centerRelativePath };
+        var frontierPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { centerRelativePath };
+        var unresolvedNodes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        string ResolveTarget(string targetName)
+        {
+            var bareName = Path.GetFileNameWithoutExtension(targetName);
+            if (pathByName.TryGetValue(bareName, out var resolved))
+            {
+                return resolved;
+            }
+
+            if (pathByRelNoExt.TryGetValue(targetName, out resolved))
+            {
+                return resolved;
+            }
+
+            var id = $"unresolved:{targetName.ToLowerInvariant()}";
+            unresolvedNodes.TryAdd(id, targetName);
+            return id;
+        }
+
+        var maxDepth = Math.Clamp(depth, 1, 3);
+        for (var step = 0; step < maxDepth && frontierPaths.Count > 0; step++)
+        {
+            var frontierNames = frontierPaths
+                .Select(p => noteNameByPath.GetValueOrDefault(p))
+                .Where(n => !string.IsNullOrEmpty(n))
+                .Select(n => n!)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            // Link targets may be written either as a bare note name or as a
+            // relative path without the .md extension.
+            var frontierRelNoExt = frontierPaths
+                .Select(p => p.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? p[..^3] : p)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var outgoing = await db.Links.AsNoTracking()
+                .Where(l => frontierPaths.Contains(l.SourceRelativePath))
+                .Select(l => new { l.SourceRelativePath, l.TargetName })
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+            var incoming = frontierNames.Count == 0 && frontierRelNoExt.Count == 0
+                ? []
+                : await db.Links.AsNoTracking()
+                    .Where(l => frontierNames.Contains(l.TargetName) || frontierRelNoExt.Contains(l.TargetName))
+                    .Select(l => new { l.SourceRelativePath, l.TargetName })
+                    .ToListAsync(cancellationToken)
+                    .ConfigureAwait(false);
+
+            var next = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var link in outgoing)
+            {
+                if (!noteNameByPath.ContainsKey(link.SourceRelativePath))
+                {
+                    continue;
+                }
+
+                var targetId = ResolveTarget(link.TargetName);
+                if (string.Equals(link.SourceRelativePath, targetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (edgeSet.Add((link.SourceRelativePath, targetId)) &&
+                    noteNameByPath.ContainsKey(targetId) &&
+                    visitedPaths.Add(targetId))
+                {
+                    next.Add(targetId);
+                }
+            }
+
+            foreach (var link in incoming)
+            {
+                var targetId = frontierPaths.FirstOrDefault(p =>
+                {
+                    var relNoExt = p.EndsWith(".md", StringComparison.OrdinalIgnoreCase) ? p[..^3] : p;
+                    return string.Equals(noteNameByPath.GetValueOrDefault(p), link.TargetName, StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(relNoExt, link.TargetName, StringComparison.OrdinalIgnoreCase);
+                });
+                if (targetId is null || !noteNameByPath.ContainsKey(link.SourceRelativePath))
+                {
+                    continue;
+                }
+
+                if (string.Equals(link.SourceRelativePath, targetId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (edgeSet.Add((link.SourceRelativePath, targetId)) && visitedPaths.Add(link.SourceRelativePath))
+                {
+                    next.Add(link.SourceRelativePath);
+                }
+            }
+
+            frontierPaths = next;
+        }
+
+        var degreeMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (source, target) in edgeSet)
+        {
+            degreeMap[source] = degreeMap.GetValueOrDefault(source) + 1;
+            degreeMap[target] = degreeMap.GetValueOrDefault(target) + 1;
+        }
+
+        var unresolvedInUse = unresolvedNodes.Keys
+            .Where(degreeMap.ContainsKey)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var tagsByNote = (await db.Tags.AsNoTracking()
+            .Where(t => visitedPaths.Contains(t.NoteRelativePath))
+            .Select(t => new { t.NoteRelativePath, t.Tag })
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false))
+            .GroupBy(t => t.NoteRelativePath, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<string>)g.Select(x => x.Tag).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
+        var nodes = new List<GraphNode>(visitedPaths.Count + unresolvedInUse.Count);
+        foreach (var path in visitedPaths)
+        {
+            nodes.Add(new GraphNode(
+                path,
+                noteNameByPath[path],
+                path,
+                true,
+                degreeMap.GetValueOrDefault(path),
+                tagsByNote.GetValueOrDefault(path) ?? []));
+        }
+
+        foreach (var id in unresolvedInUse)
+        {
+            nodes.Add(new GraphNode(id, unresolvedNodes[id], null, false, degreeMap.GetValueOrDefault(id), []));
+        }
+
+        var includedIds = new HashSet<string>(visitedPaths, StringComparer.OrdinalIgnoreCase);
+        includedIds.UnionWith(unresolvedInUse);
+
+        var edges = edgeSet
+            .Where(e => includedIds.Contains(e.Source) && includedIds.Contains(e.Target))
+            .Select(e => new GraphEdge(e.Source, e.Target))
+            .ToList();
+
+        return new GraphData { Nodes = nodes, Edges = edges };
     }
 
     private IndexedNoteEntity UpsertNoteInContext(

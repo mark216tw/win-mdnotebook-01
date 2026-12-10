@@ -25,9 +25,24 @@ public sealed partial class MainWindow : Window
     private readonly WindowStateService _windowStateService;
     private readonly ThemeService _themeService;
     private readonly Dictionary<WorkspaceTabViewModel, PropertyChangedEventHandler> _tabPropertyHandlers = [];
+    private readonly Dictionary<string, Func<Task>> _paletteCommands = [];
     private AppWindow? _appWindow;
     private bool _isSyncingTabs;
     private bool _allowCloseWithoutPrompt;
+    private GraphData? _renderedGlobalGraph;
+    private GraphData? _renderedLocalGraph;
+    private string? _renderedGraphCenter;
+    private bool _isResizingLeftPane;
+    private bool _isResizingRightPane;
+    private double _resizeStartX;
+    private double _resizeStartWidth;
+    private bool _paletteIsNotesMode;
+    private bool _isSyncingFilters;
+    private List<PaletteItemViewModel> _paletteItems = [];
+    private const double MinSidePaneWidth = 180;
+    private const double MaxSidePaneWidth = 560;
+    private const string AllFoldersLabel = "（所有資料夾）";
+    private const string AllTagsLabel = "（所有標籤）";
 
     public MainWindow(
         MainViewModel viewModel,
@@ -39,6 +54,7 @@ public sealed partial class MainWindow : Window
         _themeService = themeService;
 
         InitializeComponent();
+        Title = ResourceHelper.GetString("AppDisplayName", "MD筆記");
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -76,6 +92,7 @@ public sealed partial class MainWindow : Window
         SyncInspectorEmptyStates();
         SyncThemeToWebViews();
         SettingsView.Bind(_viewModel);
+        RefreshFolderFilterOptions();
     }
 
     private void BindCollectionsAndEvents()
@@ -152,6 +169,8 @@ public sealed partial class MainWindow : Window
         EditorView.ExportPdfRequested += async (_, _) => await ExportTabToPdfAsync(EditorView, _viewModel.ActiveTab);
         EditorView.ExportHtmlRequested += async (_, _) => await ExportTabToHtmlAsync(EditorView, _viewModel.ActiveTab);
         EditorView.PrintRequested += async (_, _) => await EditorView.PrintAsync();
+        EditorView.CursorStatsChanged += (_, stats) => _viewModel.UpdateCursorStatus(stats);
+        _viewModel.ExternalContentConflictDetected += OnExternalContentConflictDetected;
 
         SecondaryEditorView.ContentChanged += (_, content) =>
         {
@@ -211,6 +230,28 @@ public sealed partial class MainWindow : Window
                 LoadingOverlay.Visibility = _viewModel.IsLoading ? Visibility.Visible : Visibility.Collapsed;
                 break;
 
+            case nameof(MainViewModel.IsRefreshing):
+                RefreshProgressRing.IsActive = _viewModel.IsRefreshing;
+                RefreshProgressRing.Visibility = _viewModel.IsRefreshing ? Visibility.Visible : Visibility.Collapsed;
+                StatusRefreshText.Visibility = _viewModel.IsRefreshing ? Visibility.Visible : Visibility.Collapsed;
+                break;
+
+            case nameof(MainViewModel.CanGoBack):
+                NavigateBackButton.IsEnabled = _viewModel.CanGoBack;
+                break;
+
+            case nameof(MainViewModel.CanGoForward):
+                NavigateForwardButton.IsEnabled = _viewModel.CanGoForward;
+                break;
+
+            case nameof(MainViewModel.StatusCursorText):
+                StatusCursorText.Text = _viewModel.StatusCursorText;
+                break;
+
+            case nameof(MainViewModel.SearchResultSummary):
+                SearchResultSummaryText.Text = _viewModel.SearchResultSummary;
+                break;
+
             case nameof(MainViewModel.ErrorMessage):
                 ErrorInfoBar.Message = _viewModel.ErrorMessage ?? string.Empty;
                 ErrorInfoBar.IsOpen = !string.IsNullOrWhiteSpace(_viewModel.ErrorMessage);
@@ -219,8 +260,12 @@ public sealed partial class MainWindow : Window
             case nameof(MainViewModel.IsLeftPaneOpen):
             case nameof(MainViewModel.IsRightPaneOpen):
             case nameof(MainViewModel.ActiveLeftPanel):
+                SyncPaneVisibility();
+                break;
+
             case nameof(MainViewModel.ActiveRightPanel):
                 SyncPaneVisibility();
+                RefreshInspectorsForPanelAsync(_viewModel.ActiveRightPanel);
                 break;
 
             case nameof(MainViewModel.ActiveTab):
@@ -367,15 +412,22 @@ public sealed partial class MainWindow : Window
         EditorView.Visibility = active?.Kind == TabKind.Note ? Visibility.Visible : Visibility.Collapsed;
         GlobalGraphView.Visibility = active?.Kind == TabKind.GlobalGraph ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = active?.Kind == TabKind.Settings ? Visibility.Visible : Visibility.Collapsed;
+        GraphToolbar.Visibility = active?.Kind == TabKind.GlobalGraph ? Visibility.Visible : Visibility.Collapsed;
 
         if (active?.Kind == TabKind.GlobalGraph)
         {
             GlobalGraphView.EnsureInitialized();
+            RefreshFolderFilterOptions();
             SyncGraphs();
         }
         else if (active?.Kind == TabKind.Settings)
         {
             SettingsView.Bind(_viewModel);
+        }
+
+        if (active is { Kind: TabKind.Note, RelativePath: not null })
+        {
+            _ = RevealActiveNoteInTreeAsync(active.RelativePath);
         }
     }
 
@@ -428,8 +480,24 @@ public sealed partial class MainWindow : Window
 
     private void SyncGraphs()
     {
-        GlobalGraphView.RenderGraph(_viewModel.GlobalGraphData, _viewModel.ActiveTab?.RelativePath);
-        LocalGraphView.RenderGraph(_viewModel.LocalGraphData, _viewModel.ActiveTab?.RelativePath);
+        // Avoid re-serialising and pushing large graph payloads to the WebViews
+        // when the underlying data has not changed.
+        var center = _viewModel.ActiveTab?.RelativePath;
+        var centerChanged = !string.Equals(_renderedGraphCenter, center, StringComparison.Ordinal);
+
+        if (centerChanged || !ReferenceEquals(_renderedGlobalGraph, _viewModel.GlobalGraphData))
+        {
+            GlobalGraphView.RenderGraph(_viewModel.GlobalGraphData, center);
+            _renderedGlobalGraph = _viewModel.GlobalGraphData;
+        }
+
+        if (centerChanged || !ReferenceEquals(_renderedLocalGraph, _viewModel.LocalGraphData))
+        {
+            LocalGraphView.RenderGraph(_viewModel.LocalGraphData, center);
+            _renderedLocalGraph = _viewModel.LocalGraphData;
+        }
+
+        _renderedGraphCenter = center;
     }
 
     private void SyncVaultVisibility()
@@ -446,11 +514,20 @@ public sealed partial class MainWindow : Window
 
     private void SyncPaneVisibility()
     {
-        LeftPaneColumn.Width = _viewModel.IsLeftPaneOpen ? new GridLength(260) : new GridLength(0);
+        var state = _viewModel.SettingsService.Current.WindowState;
+        LeftPaneColumn.Width = _viewModel.IsLeftPaneOpen
+            ? new GridLength(Math.Clamp(state.LeftPaneWidth, MinSidePaneWidth, MaxSidePaneWidth))
+            : new GridLength(0);
         LeftSidebarBorder.Visibility = _viewModel.IsLeftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+        LeftPaneSplitter.Visibility = _viewModel.IsLeftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+        LeftSplitterColumn.Width = _viewModel.IsLeftPaneOpen ? new GridLength(5) : new GridLength(0);
 
-        RightPaneColumn.Width = _viewModel.IsRightPaneOpen ? new GridLength(280) : new GridLength(0);
+        RightPaneColumn.Width = _viewModel.IsRightPaneOpen
+            ? new GridLength(Math.Clamp(state.RightPaneWidth, MinSidePaneWidth, MaxSidePaneWidth))
+            : new GridLength(0);
         RightSidebarBorder.Visibility = _viewModel.IsRightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+        RightPaneSplitter.Visibility = _viewModel.IsRightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
+        RightSplitterColumn.Width = _viewModel.IsRightPaneOpen ? new GridLength(5) : new GridLength(0);
 
         FilesPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Files ? Visibility.Visible : Visibility.Collapsed;
         SearchPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Search ? Visibility.Visible : Visibility.Collapsed;
@@ -465,6 +542,36 @@ public sealed partial class MainWindow : Window
         if (_viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.LocalGraph)
         {
             LocalGraphView.EnsureInitialized();
+        }
+    }
+
+    private async void RefreshInspectorsForPanelAsync(RightPanelKind panel)
+    {
+        if (!_viewModel.IsRightPaneOpen || _viewModel.ActiveTab is not { Kind: TabKind.Note })
+        {
+            return;
+        }
+
+        try
+        {
+            switch (panel)
+            {
+                case RightPanelKind.Backlinks:
+                    await _viewModel.RefreshActiveNoteInspectorsAsync(
+                        includeUnlinkedMentions: true,
+                        includeLocalGraph: false);
+                    break;
+
+                case RightPanelKind.LocalGraph:
+                    await _viewModel.RefreshActiveNoteInspectorsAsync(
+                        includeUnlinkedMentions: false,
+                        includeLocalGraph: true);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ErrorMessage = $"更新面板失敗：{ex.Message}";
         }
     }
 
@@ -520,6 +627,17 @@ public sealed partial class MainWindow : Window
         _windowStateService.CaptureWindowState(this);
         _viewModel.SettingsService.Current.WindowState.IsLeftPaneOpen = _viewModel.IsLeftPaneOpen;
         _viewModel.SettingsService.Current.WindowState.IsRightPaneOpen = _viewModel.IsRightPaneOpen;
+        if (_viewModel.IsLeftPaneOpen && LeftPaneColumn.ActualWidth > MinSidePaneWidth)
+        {
+            _viewModel.SettingsService.Current.WindowState.LeftPaneWidth = LeftPaneColumn.ActualWidth;
+        }
+
+        if (_viewModel.IsRightPaneOpen && RightPaneColumn.ActualWidth > MinSidePaneWidth)
+        {
+            _viewModel.SettingsService.Current.WindowState.RightPaneWidth = RightPaneColumn.ActualWidth;
+        }
+
+        _viewModel.SaveSessionState();
 
         var dirtyTabs = _viewModel.Tabs.Where(t => t.Kind == TabKind.Note && t.IsDirty).ToList();
         if (dirtyTabs.Count == 0)
@@ -562,6 +680,92 @@ public sealed partial class MainWindow : Window
     }
 
     // --- Event Handlers: Navigation & Panes ---
+
+    private async void OnNavigateBackClick(object sender, RoutedEventArgs e) => await _viewModel.NavigateBackAsync();
+
+    private async void OnNavigateForwardClick(object sender, RoutedEventArgs e) => await _viewModel.NavigateForwardAsync();
+
+    private void OnLeftPaneSplitterPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_viewModel.IsLeftPaneOpen)
+        {
+            return;
+        }
+
+        _isResizingLeftPane = true;
+        _resizeStartX = e.GetCurrentPoint(RootGrid).Position.X;
+        _resizeStartWidth = LeftPaneColumn.ActualWidth;
+        LeftPaneSplitter.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnLeftPaneSplitterPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isResizingLeftPane)
+        {
+            return;
+        }
+
+        var delta = e.GetCurrentPoint(RootGrid).Position.X - _resizeStartX;
+        var width = Math.Clamp(_resizeStartWidth + delta, MinSidePaneWidth, MaxSidePaneWidth);
+        LeftPaneColumn.Width = new GridLength(width);
+        _viewModel.SettingsService.Current.WindowState.LeftPaneWidth = width;
+        e.Handled = true;
+    }
+
+    private void OnLeftPaneSplitterPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isResizingLeftPane)
+        {
+            return;
+        }
+
+        _isResizingLeftPane = false;
+        LeftPaneSplitter.ReleasePointerCapture(e.Pointer);
+        _ = _viewModel.SettingsService.SaveAsync();
+        e.Handled = true;
+    }
+
+    private void OnRightPaneSplitterPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_viewModel.IsRightPaneOpen)
+        {
+            return;
+        }
+
+        _isResizingRightPane = true;
+        _resizeStartX = e.GetCurrentPoint(RootGrid).Position.X;
+        _resizeStartWidth = RightPaneColumn.ActualWidth;
+        RightPaneSplitter.CapturePointer(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnRightPaneSplitterPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isResizingRightPane)
+        {
+            return;
+        }
+
+        var delta = e.GetCurrentPoint(RootGrid).Position.X - _resizeStartX;
+        var width = Math.Clamp(_resizeStartWidth - delta, MinSidePaneWidth, MaxSidePaneWidth);
+        RightPaneColumn.Width = new GridLength(width);
+        _viewModel.SettingsService.Current.WindowState.RightPaneWidth = width;
+        e.Handled = true;
+    }
+
+    private void OnRightPaneSplitterPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isResizingRightPane)
+        {
+            return;
+        }
+
+        _isResizingRightPane = false;
+        RightPaneSplitter.ReleasePointerCapture(e.Pointer);
+        _ = _viewModel.SettingsService.SaveAsync();
+        e.Handled = true;
+    }
 
     private void OnToggleLeftPaneClick(object sender, RoutedEventArgs e) =>
         _viewModel.IsLeftPaneOpen = !_viewModel.IsLeftPaneOpen;
@@ -664,6 +868,76 @@ public sealed partial class MainWindow : Window
 
     private async void OnRefreshVaultClick(object sender, RoutedEventArgs e) => await _viewModel.RefreshVaultAsync();
 
+    private void OnFileFilterTextChanged(object sender, TextChangedEventArgs e)
+    {
+        _viewModel.FileFilterText = FileFilterBox.Text;
+        _viewModel.ApplyFileFilter();
+    }
+
+    private async Task RevealActiveNoteInTreeAsync(string relativePath)
+    {
+        if (_viewModel.FindTreeNode(relativePath) is null)
+        {
+            return;
+        }
+
+        var segments = relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var prefix = string.Empty;
+        for (var i = 0; i < segments.Length - 1; i++)
+        {
+            prefix = prefix.Length == 0 ? segments[i] : prefix + "/" + segments[i];
+            var folder = _viewModel.FindTreeNode(prefix);
+            if (folder is not null)
+            {
+                folder.IsExpanded = true;
+            }
+        }
+
+        await Task.Delay(60);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var treeNode = FindTreeViewNode(VaultTreeView.RootNodes, relativePath);
+            if (treeNode is null)
+            {
+                return;
+            }
+
+            try
+            {
+                VaultTreeView.SelectedNode = treeNode;
+            }
+            catch (InvalidOperationException)
+            {
+                return;
+            }
+
+            if (VaultTreeView.ContainerFromNode(treeNode) is FrameworkElement container)
+            {
+                container.StartBringIntoView();
+            }
+        });
+    }
+
+    private static TreeViewNode? FindTreeViewNode(IEnumerable<TreeViewNode> nodes, string relativePath)
+    {
+        foreach (var node in nodes)
+        {
+            if (node.Content is FileTreeNodeViewModel vm &&
+                string.Equals(vm.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase))
+            {
+                return node;
+            }
+
+            var found = FindTreeViewNode(node.Children, relativePath);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
     private async void OnSortNameAscClick(object sender, RoutedEventArgs e) => await _viewModel.SetSortOrderAsync(FileSortOrder.NameAsc);
     private async void OnSortNameDescClick(object sender, RoutedEventArgs e) => await _viewModel.SetSortOrderAsync(FileSortOrder.NameDesc);
     private async void OnSortModifiedDescClick(object sender, RoutedEventArgs e) => await _viewModel.SetSortOrderAsync(FileSortOrder.ModifiedDesc);
@@ -681,6 +955,37 @@ public sealed partial class MainWindow : Window
     {
         if (sender is not TreeViewItem tvi || tvi.DataContext is not FileTreeNodeViewModel node)
         {
+            return;
+        }
+
+        var selectedNodes = VaultTreeView.SelectedNodes
+            .Select(n => n.Content)
+            .OfType<FileTreeNodeViewModel>()
+            .ToList();
+        if (!selectedNodes.Contains(node))
+        {
+            selectedNodes = [node];
+        }
+
+        if (selectedNodes.Count > 1)
+        {
+            var multiFlyout = new MenuFlyout();
+            var moveSelected = new MenuFlyoutItem
+            {
+                Text = $"移動選取的 {selectedNodes.Count} 個項目…",
+            };
+            moveSelected.Click += async (_, _) => await PromptMoveItemsAsync(selectedNodes);
+            multiFlyout.Items.Add(moveSelected);
+
+            var deleteSelected = new MenuFlyoutItem
+            {
+                Text = ResourceHelper.Format("Menu_DeleteSelectedFormat", selectedNodes.Count),
+            };
+            deleteSelected.Click += async (_, _) => await PromptDeleteItemsAsync(selectedNodes);
+            multiFlyout.Items.Add(new MenuFlyoutSeparator());
+            multiFlyout.Items.Add(deleteSelected);
+            multiFlyout.ShowAt(tvi, e.GetPosition(tvi));
+            e.Handled = true;
             return;
         }
 
@@ -806,6 +1111,57 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async Task PromptMoveItemsAsync(IReadOnlyList<FileTreeNodeViewModel> nodes)
+    {
+        var folders = _viewModel.VaultService.GetAllFolderRelativePaths();
+        var options = new List<(string Label, string? FolderPath)> { ("（知識庫根目錄）", null) };
+        foreach (var folder in folders)
+        {
+            var invalid = nodes.Any(n =>
+                n.IsFolder &&
+                (string.Equals(folder, n.RelativePath, StringComparison.OrdinalIgnoreCase) ||
+                 folder.StartsWith(n.RelativePath + "/", StringComparison.OrdinalIgnoreCase)));
+            if (!invalid)
+            {
+                options.Add((folder, folder));
+            }
+        }
+
+        var list = new ListView
+        {
+            Height = 240,
+            SelectionMode = ListViewSelectionMode.Single,
+            ItemsSource = options.Select(o => o.Label).ToList(),
+            SelectedIndex = 0,
+        };
+
+        var dialog = new ContentDialog
+        {
+            Title = $"移動 {nodes.Count} 個項目至資料夾",
+            Content = list,
+            PrimaryButtonText = ResourceHelper.GetString("Action_Confirm", "確定"),
+            CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot,
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary &&
+            list.SelectedIndex >= 0 &&
+            list.SelectedIndex < options.Count)
+        {
+            try
+            {
+                await _viewModel.MoveItemsAsync(
+                    nodes.Select(n => n.RelativePath).ToList(),
+                    options[list.SelectedIndex].FolderPath);
+            }
+            catch (Exception ex)
+            {
+                _viewModel.ErrorMessage = $"移動失敗：{ex.Message}";
+            }
+        }
+    }
+
     private async Task PromptMoveItemAsync(FileTreeNodeViewModel node)
     {
         var folders = _viewModel.VaultService.GetAllFolderRelativePaths();
@@ -914,6 +1270,30 @@ public sealed partial class MainWindow : Window
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
             await _viewModel.DeleteItemAsync(node.RelativePath);
+        }
+    }
+
+    private async Task PromptDeleteItemsAsync(IReadOnlyList<FileTreeNodeViewModel> nodes)
+    {
+        var preview = string.Join("\n", nodes.Take(6).Select(n => $"• {n.Name}"));
+        if (nodes.Count > 6)
+        {
+            preview += "\n" + ResourceHelper.Format("Dialog_MultiDeleteMore", nodes.Count - 6);
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = ResourceHelper.GetString("Dialog_DeleteTitle", "確認刪除"),
+            Content = ResourceHelper.Format("Dialog_MultiDeleteMessage", nodes.Count) + "\n\n" + preview,
+            PrimaryButtonText = ResourceHelper.GetString("Action_Delete", "刪除"),
+            CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = RootGrid.XamlRoot,
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            await _viewModel.DeleteItemsAsync(nodes.Select(n => n.RelativePath).ToList());
         }
     }
 
@@ -1097,6 +1477,7 @@ public sealed partial class MainWindow : Window
         }
 
         var idx = _viewModel.Tabs.IndexOf(tab);
+        _viewModel.RememberClosedTab(tab);
         _viewModel.NotifyTabClosed(tab);
         _viewModel.Tabs.Remove(tab);
         if (_viewModel.ActiveTab == tab)
@@ -1114,6 +1495,120 @@ public sealed partial class MainWindow : Window
 
     // --- Search, Tags, Outline, Backlinks, Outgoing Links ---
 
+    private void RefreshFolderFilterOptions()
+    {
+        if (!_viewModel.HasOpenVault)
+        {
+            return;
+        }
+
+        var folders = _viewModel.GetAllFolderStrings();
+        var tags = _viewModel.GetAllTagStrings();
+
+        _isSyncingFilters = true;
+        try
+        {
+            var folderItems = new List<string> { AllFoldersLabel };
+            folderItems.AddRange(folders);
+            SearchFolderFilterCombo.ItemsSource = folderItems;
+            SearchFolderFilterCombo.SelectedIndex = FindFilterIndex(folderItems, _viewModel.SearchFolderFilter);
+
+            GraphFolderFilterCombo.ItemsSource = folderItems;
+            GraphFolderFilterCombo.SelectedIndex = FindFilterIndex(folderItems, _viewModel.GraphFolderFilter);
+
+            var tagItems = new List<string> { AllTagsLabel };
+            tagItems.AddRange(tags);
+            GraphTagFilterCombo.ItemsSource = tagItems;
+            GraphTagFilterCombo.SelectedIndex = FindFilterIndex(tagItems, _viewModel.GraphTagFilter);
+        }
+        finally
+        {
+            _isSyncingFilters = false;
+        }
+    }
+
+    private static int FindFilterIndex(IReadOnlyList<string> items, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return 0;
+        }
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i], value, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return 0;
+    }
+
+    private static string GetSelectedFilter(ComboBox combo, string allLabel)
+    {
+        return combo.SelectedItem is string value && !string.Equals(value, allLabel, StringComparison.Ordinal)
+            ? value
+            : string.Empty;
+    }
+
+    private async void OnSearchFolderFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingFilters)
+        {
+            return;
+        }
+
+        _viewModel.SearchFolderFilter = GetSelectedFilter(SearchFolderFilterCombo, AllFoldersLabel);
+        if (_viewModel.HasOpenVault && !string.IsNullOrWhiteSpace(_viewModel.SearchQuery))
+        {
+            await RunSearchFromUiAsync();
+        }
+    }
+
+    private async void OnGraphFolderFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingFilters)
+        {
+            return;
+        }
+
+        _viewModel.GraphFolderFilter = GetSelectedFilter(GraphFolderFilterCombo, AllFoldersLabel);
+        await _viewModel.RefreshGlobalGraphWithFiltersAsync();
+        SyncGraphs();
+    }
+
+    private async void OnGraphTagFilterChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isSyncingFilters)
+        {
+            return;
+        }
+
+        _viewModel.GraphTagFilter = GetSelectedFilter(GraphTagFilterCombo, AllTagsLabel);
+        await _viewModel.RefreshGlobalGraphWithFiltersAsync();
+        SyncGraphs();
+    }
+
+    private async void OnResetGraphFiltersClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.GraphFolderFilter = string.Empty;
+        _viewModel.GraphTagFilter = string.Empty;
+        GraphSearchBox.Text = string.Empty;
+        RefreshFolderFilterOptions();
+        await _viewModel.RefreshGlobalGraphWithFiltersAsync();
+        SyncGraphs();
+    }
+
+    private void OnGraphSearchBoxKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter)
+        {
+            GlobalGraphView.FocusNode(GraphSearchBox.Text);
+            e.Handled = true;
+        }
+    }
+
     private async void OnSearchBoxKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter)
@@ -1126,6 +1621,7 @@ public sealed partial class MainWindow : Window
 
     private async Task RunSearchFromUiAsync()
     {
+        RefreshFolderFilterOptions();
         _viewModel.SearchQuery = SearchInputBox.Text;
         _viewModel.SearchUseRegex = SearchRegexToggle.IsChecked == true;
         _viewModel.SearchCaseSensitive = SearchCaseToggle.IsChecked == true;
@@ -1289,5 +1785,119 @@ public sealed partial class MainWindow : Window
     {
         args.Handled = true;
         await PromptCreateNoteAsync(null);
+    }
+
+    private async void OnCloseTabShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (_viewModel.ActiveTab is { } tab)
+        {
+            await CloseTabAsync(tab);
+        }
+    }
+
+    private void OnNextTabShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        CycleActiveTab(1);
+    }
+
+    private void OnPreviousTabShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        CycleActiveTab(-1);
+    }
+
+    private void CycleActiveTab(int direction)
+    {
+        if (_viewModel.Tabs.Count == 0)
+        {
+            return;
+        }
+
+        var index = _viewModel.ActiveTab is { } active ? _viewModel.Tabs.IndexOf(active) : 0;
+        if (index < 0)
+        {
+            index = 0;
+        }
+
+        var next = (index + direction + _viewModel.Tabs.Count) % _viewModel.Tabs.Count;
+        _viewModel.ActiveTab = _viewModel.Tabs[next];
+    }
+
+    private async void OnReopenClosedTabShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        await _viewModel.ReopenLastClosedTabAsync();
+    }
+
+    private void OnToggleReadingModeShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (_viewModel.ActiveTab is not { Kind: TabKind.Note } tab)
+        {
+            return;
+        }
+
+        var next = tab.ViewMode == EditorViewMode.Reading
+            ? EditorViewMode.LivePreview
+            : EditorViewMode.Reading;
+        EditorView.SetMode(next);
+        _viewModel.SetActiveTabViewMode(next);
+    }
+
+    private async void OnRenameActiveNoteShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        if (_viewModel.ActiveTab is not { Kind: TabKind.Note, RelativePath: not null } tab)
+        {
+            return;
+        }
+
+        var node = _viewModel.FindTreeNode(tab.RelativePath);
+        if (node is not null)
+        {
+            await PromptRenameItemAsync(node);
+        }
+    }
+
+    private async void OnNavigateBackShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        await _viewModel.NavigateBackAsync();
+    }
+
+    private async void OnNavigateForwardShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        await _viewModel.NavigateForwardAsync();
+    }
+
+    private async void OnExternalContentConflictDetected(object? sender, ExternalContentConflictEventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            var dialog = new ContentDialog
+            {
+                Title = ResourceHelper.GetString("Dialog_ExternalChangeTitle", "筆記已在外部變更"),
+                Content = ResourceHelper.Format(
+                    "Dialog_ExternalChangeMessage",
+                    e.Tab.Title),
+                PrimaryButtonText = ResourceHelper.GetString("Dialog_ReloadFromDisk", "重新載入"),
+                SecondaryButtonText = ResourceHelper.GetString("Dialog_KeepLocal", "保留目前編輯"),
+                DefaultButton = ContentDialogButton.Secondary,
+                XamlRoot = RootGrid.XamlRoot,
+            };
+
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.Primary)
+            {
+                _viewModel.ReloadTabFromDisk(e.Tab, e.DiskContent);
+            }
+            else
+            {
+                _viewModel.KeepLocalTabContent(e.Tab);
+            }
+        });
     }
 }

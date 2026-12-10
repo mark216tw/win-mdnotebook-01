@@ -2,7 +2,7 @@
 
 本文件描述 MD筆記（MDNotebook）的技術架構、模組分層、資料流與關鍵設計，適合開發者與維護者閱讀。
 
-- 文件版本：對應應用程式 1.2.1
+- 文件版本：對應應用程式 1.3.0
 - 最後更新：2026-12-10
 
 ---
@@ -265,16 +265,18 @@ sequenceDiagram
 | `Notes` | 筆記相對路徑、名稱、標題、別名、內容、最後寫入時間、字數、行數 |
 | `Links` | 來源筆記、目標名稱、標題錨點、顯示別名、行號、上下文片段 |
 | `Tags` | 筆記相對路徑與標籤 |
-| `NotesFts` | FTS5 虛擬表（`RelativePath` UNINDEXED、`NoteName`、`Title`、`Content`） |
+| `NotesFts` | FTS5 虛擬表（external-content，`RelativePath` UNINDEXED、`NoteName`、`Title`、`Content`），由 trigger 與 `Notes` 同步 |
 
 ### 8.2 效能設計
 
 - SQLite 啟用 `journal_mode=WAL` 與 `synchronous=NORMAL`，提升讀寫並行能力。
 - FTS5 使用 `tokenize='trigram'`，支援中英文子字串搜尋。
 - 查詢文字少於 3 個字元時，FTS5 trigram 無法有效匹配，會自動回退為 `LIKE` 查詢。
-- 索引採增量更新：只處理新增、修改與刪除的筆記。
-- 首次開啟舊資料庫時會自動回填 FTS 資料。
-- 圖譜查詢避免載入全部內容，只取節點與邊所需欄位。
+- 索引採增量更新：變更偵測只投影 `RelativePath`／`LastWriteTicksUtc`，僅對變更筆記載入完整實體。
+- `NotesFts` 採 external-content 並以 trigger 同步，避免重複儲存每篇全文；schema 版本不符時自動重建索引。
+- 常用比對欄位使用 `NOCASE` collation，查詢可直接命中索引。
+- 圖譜查詢避免載入全部內容；局部圖譜直接以 BFS 查詢鄰近節點，不再先建全域圖譜。
+- 單篇儲存只更新該篇衍生資料，全域圖譜延後至圖譜頁開啟時重建。
 
 ### 8.3 搜尋流程
 

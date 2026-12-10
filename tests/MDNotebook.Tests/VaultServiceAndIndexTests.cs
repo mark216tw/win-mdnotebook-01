@@ -203,6 +203,104 @@ public sealed class VaultServiceAndIndexTests : IDisposable
         Assert.Equal("Other.md", shortQuery[0].RelativePath);
     }
 
+    [Fact]
+    public async Task IncrementalIndex_UpdatesFtsWhenNoteContentChanges()
+    {
+        var parser = new MarkdownParserService();
+        using var vault = new VaultService(parser, NullLogger<VaultService>.Instance);
+        vault.OpenVault(_vaultDir);
+
+        await vault.SaveNoteAsync("A.md", "# A\n阿爾法內容");
+        await vault.SaveNoteAsync("B.md", "# B\n貝塔內容");
+
+        var index = new VaultIndexService(vault, parser, NullLogger<VaultIndexService>.Instance, _dbDir);
+        await index.InitializeAndIndexVaultAsync();
+
+        Assert.Single(await index.SearchAsync("阿爾法"));
+
+        // Modify one note and re-index; the FTS trigger must reflect the change.
+        await vault.SaveNoteAsync("A.md", "# A\n伽馬內容");
+        await index.InitializeAndIndexVaultAsync();
+
+        Assert.Empty(await index.SearchAsync("阿爾法"));
+        var updated = await index.SearchAsync("伽馬");
+        Assert.Single(updated);
+        Assert.Equal("A.md", updated[0].RelativePath);
+    }
+
+    [Fact]
+    public async Task DeleteNote_RemovesItFromSearchSummariesAndGraph()
+    {
+        var parser = new MarkdownParserService();
+        using var vault = new VaultService(parser, NullLogger<VaultService>.Instance);
+        vault.OpenVault(_vaultDir);
+
+        await vault.SaveNoteAsync("Keep.md", "# Keep\n保留內容");
+        await vault.SaveNoteAsync("Remove.md", "# Remove\n刪除內容");
+
+        var index = new VaultIndexService(vault, parser, NullLogger<VaultIndexService>.Instance, _dbDir);
+        await index.InitializeAndIndexVaultAsync();
+        Assert.Single(await index.SearchAsync("刪除"));
+
+        vault.DeleteItem("Remove.md");
+        await index.InitializeAndIndexVaultAsync();
+
+        Assert.Empty(await index.SearchAsync("刪除"));
+        var summaries = await index.GetAllNoteSummariesAsync();
+        Assert.DoesNotContain(summaries, s => s.RelativePath == "Remove.md");
+    }
+
+    [Fact]
+    public async Task RenameNote_WithReferencingPaths_UpdatesOnlyReferencingNotes()
+    {
+        var parser = new MarkdownParserService();
+        using var vault = new VaultService(parser, NullLogger<VaultService>.Instance);
+        vault.OpenVault(_vaultDir);
+
+        await vault.SaveNoteAsync("Source.md", "# Source\n連到 [[Target]]");
+        await vault.SaveNoteAsync("Bystander.md", "# Bystander\n沒有連到目標");
+        await vault.SaveNoteAsync("Target.md", "# Target");
+
+        var index = new VaultIndexService(vault, parser, NullLogger<VaultIndexService>.Instance, _dbDir);
+        await index.InitializeAndIndexVaultAsync();
+
+        var referencing = await index.GetNotesReferencingNameAsync("Target");
+        Assert.NotNull(referencing);
+        Assert.Contains("Source.md", referencing);
+
+        var newRel = await vault.RenameItemAsync("Target.md", "Renamed", referencing);
+
+        Assert.Equal("Renamed.md", newRel);
+        Assert.Contains("[[Renamed]]", await vault.ReadNoteAsync("Source.md"));
+        Assert.DoesNotContain("Renamed", await vault.ReadNoteAsync("Bystander.md"));
+    }
+
+    [Fact]
+    public async Task LocalGraph_ReturnsOnlyNeighbourhoodWithinDepth()
+    {
+        var parser = new MarkdownParserService();
+        using var vault = new VaultService(parser, NullLogger<VaultService>.Instance);
+        vault.OpenVault(_vaultDir);
+
+        await vault.SaveNoteAsync("A.md", "# A\n[[B]]");
+        await vault.SaveNoteAsync("B.md", "# B\n[[C]]");
+        await vault.SaveNoteAsync("C.md", "# C");
+        await vault.SaveNoteAsync("D.md", "# D\n無連結");
+
+        var index = new VaultIndexService(vault, parser, NullLogger<VaultIndexService>.Instance, _dbDir);
+        await index.InitializeAndIndexVaultAsync();
+
+        var depth1 = await index.GetLocalGraphAsync("A.md", depth: 1);
+        Assert.Contains(depth1.Nodes, n => n.Id == "A.md");
+        Assert.Contains(depth1.Nodes, n => n.Id == "B.md");
+        Assert.DoesNotContain(depth1.Nodes, n => n.Id == "C.md");
+        Assert.DoesNotContain(depth1.Nodes, n => n.Id == "D.md");
+
+        var depth2 = await index.GetLocalGraphAsync("A.md", depth: 2);
+        Assert.Contains(depth2.Nodes, n => n.Id == "C.md");
+        Assert.DoesNotContain(depth2.Nodes, n => n.Id == "D.md");
+    }
+
     public void Dispose()
     {
         try

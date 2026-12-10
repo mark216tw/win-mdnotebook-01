@@ -22,6 +22,7 @@ import { marked } from 'marked';
 let currentMode = 'live'; // 'live' | 'source' | 'reading'
 let isDarkTheme = false;
 let suppressEmit = false;
+let lastEmittedContent = null;
 let noteCompletions = [];
 let tagCompletions = [];
 let mermaidCounter = 0;
@@ -73,6 +74,31 @@ function postToHost(payload) {
   if (window.chrome && window.chrome.webview) {
     window.chrome.webview.postMessage(payload);
   }
+}
+
+let cursorStatsTimer = null;
+let lastCursorStatsKey = '';
+
+function postCursorStats(force = false) {
+  if (!editorView) return;
+  const state = editorView.state;
+  const sel = state.selection.main;
+  const lineInfo = state.doc.lineAt(sel.head);
+  const line = lineInfo.number;
+  const column = sel.head - lineInfo.from + 1;
+  const selectedCharacters = Math.abs(sel.to - sel.from);
+  const key = `${line}:${column}:${selectedCharacters}`;
+  if (!force && key === lastCursorStatsKey) return;
+  lastCursorStatsKey = key;
+  postToHost({ type: 'cursorStats', line, column, selectedCharacters });
+}
+
+function scheduleCursorStats() {
+  if (cursorStatsTimer !== null) return;
+  cursorStatsTimer = setTimeout(() => {
+    cursorStatsTimer = null;
+    postCursorStats();
+  }, 80);
 }
 
 function resolveVaultAssetUrl(rawPath) {
@@ -293,9 +319,12 @@ function selectionIntersects(state, from, to) {
   return false;
 }
 
-function collectBlockRanges(state) {
-  const doc = state.doc;
-  const hiddenRanges = [];
+// Scan block-level constructs (frontmatter, fenced code, block math) once per
+// document change. The result is selection-independent; the field below reuses
+// it for pure cursor/selection updates so moving the caret never rescans the
+// whole document.
+function scanBlockRanges(doc) {
+  const blocks = [];
   const lineCount = doc.lines;
   let lineIdx = 1;
 
@@ -303,18 +332,20 @@ function collectBlockRanges(state) {
   if (lineCount >= 3 && doc.line(1).text.trim() === '---') {
     for (let i = 2; i <= lineCount; i++) {
       if (doc.line(i).text.trim() === '---') {
-        const from = doc.line(1).from;
-        const to = doc.line(i).to;
-        if (!selectionIntersects(state, from, to)) {
-          hiddenRanges.push({ from, to, type: 'frontmatter' });
-        }
+        blocks.push({
+          type: 'frontmatter',
+          from: doc.line(1).from,
+          to: doc.line(i).to,
+          startLine: 1,
+          endLine: i,
+        });
         lineIdx = i + 1;
         break;
       }
     }
   }
 
-  // Scan code fences & block math without materializing full doc string
+  // Scan code fences & block math without materializing the full doc string.
   let inFence = false;
   let fenceLang = '';
   let fenceStartLine = 0;
@@ -335,11 +366,24 @@ function collectBlockRanges(state) {
         const startLineObj = doc.line(fenceStartLine);
         const from = startLineObj.from;
         const to = line.to;
-        if (fenceLang === 'mermaid' && !selectionIntersects(state, from, to)) {
+        if (fenceLang === 'mermaid') {
           const code = doc.sliceString(startLineObj.to + 1, line.from).trim();
-          hiddenRanges.push({ from, to, type: 'mermaid', code });
+          blocks.push({
+            type: 'mermaid',
+            from,
+            to,
+            code,
+            startLine: fenceStartLine,
+            endLine: i,
+          });
         } else {
-          hiddenRanges.push({ from, to, type: 'codeblock' });
+          blocks.push({
+            type: 'codeblock',
+            from,
+            to,
+            startLine: fenceStartLine,
+            endLine: i,
+          });
         }
       }
       continue;
@@ -354,63 +398,70 @@ function collectBlockRanges(state) {
         const startLineObj = doc.line(mathStartLine);
         const from = startLineObj.from;
         const to = line.to;
-        if (!selectionIntersects(state, from, to)) {
-          const tex = doc.sliceString(startLineObj.to + 1, line.from).trim();
-          hiddenRanges.push({ from, to, type: 'mathblock', tex });
-        }
+        const tex = doc.sliceString(startLineObj.to + 1, line.from).trim();
+        blocks.push({ type: 'mathblock', from, to, tex });
       }
     }
   }
 
-  return hiddenRanges;
+  return blocks;
 }
 
-function buildBlockDecorations(state) {
+function buildBlockDecorations(state, rawBlocks) {
   if (currentMode !== 'live') {
-    return { decorations: Decoration.none, hiddenRanges: [] };
+    return { raw: rawBlocks, decorations: Decoration.none, hiddenRanges: [] };
   }
 
   const doc = state.doc;
-  const hiddenRanges = collectBlockRanges(state);
+  const hiddenRanges = [];
   const decos = [];
 
-  for (const blk of hiddenRanges) {
+  const addLineDecorations = (block, className) => {
+    for (let ln = block.startLine; ln <= block.endLine; ln++) {
+      const lineFrom = doc.line(ln).from;
+      decos.push({
+        from: lineFrom,
+        to: lineFrom,
+        deco: Decoration.line({ class: className }),
+      });
+    }
+  };
+
+  for (const blk of rawBlocks) {
     if (blk.type === 'mermaid') {
-      decos.push({
-        from: blk.from,
-        to: blk.to,
-        deco: Decoration.replace({ widget: new MermaidWidget(blk.code, isDarkTheme), block: true }),
-      });
-    } else if (blk.type === 'mathblock') {
-      decos.push({
-        from: blk.from,
-        to: blk.to,
-        deco: Decoration.replace({ widget: new MathWidget(blk.tex, true), block: true }),
-      });
-    } else if (blk.type === 'frontmatter') {
-      const startLine = doc.lineAt(blk.from).number;
-      const endLine = doc.lineAt(blk.to).number;
-      for (let ln = startLine; ln <= endLine; ln++) {
+      if (!selectionIntersects(state, blk.from, blk.to)) {
+        hiddenRanges.push(blk);
         decos.push({
-          from: doc.line(ln).from,
-          to: doc.line(ln).from,
-          deco: Decoration.line({ class: 'md-frontmatter-line' }),
+          from: blk.from,
+          to: blk.to,
+          deco: Decoration.replace({ widget: new MermaidWidget(blk.code, isDarkTheme), block: true }),
         });
+      } else {
+        // While editing a mermaid block, show its source with code styling.
+        hiddenRanges.push(blk);
+        addLineDecorations(blk, 'md-codeblock-line');
+      }
+    } else if (blk.type === 'mathblock') {
+      if (!selectionIntersects(state, blk.from, blk.to)) {
+        hiddenRanges.push(blk);
+        decos.push({
+          from: blk.from,
+          to: blk.to,
+          deco: Decoration.replace({ widget: new MathWidget(blk.tex, true), block: true }),
+        });
+      }
+    } else if (blk.type === 'frontmatter') {
+      if (!selectionIntersects(state, blk.from, blk.to)) {
+        hiddenRanges.push(blk);
+        addLineDecorations(blk, 'md-frontmatter-line');
       }
     } else if (blk.type === 'codeblock') {
-      const startLine = doc.lineAt(blk.from).number;
-      const endLine = doc.lineAt(blk.to).number;
-      for (let ln = startLine; ln <= endLine; ln++) {
-        decos.push({
-          from: doc.line(ln).from,
-          to: doc.line(ln).from,
-          deco: Decoration.line({ class: 'md-codeblock-line' }),
-        });
-      }
+      hiddenRanges.push(blk);
+      addLineDecorations(blk, 'md-codeblock-line');
     }
   }
 
-  return { decorations: finalizeDecorations(decos), hiddenRanges };
+  return { raw: rawBlocks, decorations: finalizeDecorations(decos), hiddenRanges };
 }
 
 function finalizeDecorations(decos) {
@@ -437,11 +488,16 @@ function finalizeDecorations(decos) {
 
 const liveBlockField = StateField.define({
   create(state) {
-    return buildBlockDecorations(state);
+    return buildBlockDecorations(state, scanBlockRanges(state.doc));
   },
   update(value, tr) {
-    if (tr.docChanged || tr.selection || tr.effects.some((e) => e.is(setModeEffect))) {
-      return buildBlockDecorations(tr.state);
+    if (tr.docChanged) {
+      return buildBlockDecorations(tr.state, scanBlockRanges(tr.state.doc));
+    }
+    if (tr.selection || tr.effects.some((e) => e.is(setModeEffect))) {
+      // Document is unchanged: reuse the cached block ranges instead of
+      // rescanning every line on each cursor move or selection change.
+      return buildBlockDecorations(tr.state, value.raw);
     }
     return value;
   },
@@ -1113,20 +1169,34 @@ const readingHost = document.getElementById('reading-view');
 
 const emitPlugin = ViewPlugin.fromClass(
   class {
-    constructor() {
+    constructor(view) {
+      this.view = view;
       this.timer = null;
     }
     update(update) {
+      if ((update.docChanged || update.selectionSet) && !suppressEmit) {
+        scheduleCursorStats();
+      }
       if (update.docChanged && !suppressEmit) {
         clearTimeout(this.timer);
-        const content = update.state.doc.toString();
+        this.view = update.view;
         this.timer = setTimeout(() => {
+          if (!this.view) {
+            return;
+          }
+          // Serialise only after the debounce fires instead of on every keystroke.
+          const content = this.view.state.doc.toString();
+          if (content === lastEmittedContent) {
+            return;
+          }
+          lastEmittedContent = content;
           postToHost({ type: 'contentChanged', content });
-        }, 120);
+        }, 200);
       }
     }
     destroy() {
       clearTimeout(this.timer);
+      this.view = null;
     }
   }
 );
@@ -1281,8 +1351,11 @@ if (window.chrome && window.chrome.webview) {
         }
 
         currentDocId = incomingDocId;
+        lastEmittedContent = incomingContent;
         suppressEmit = false;
         setEditorMode(msg.mode || 'live');
+        lastCursorStatsKey = '';
+        postCursorStats(true);
         break;
       }
       case 'closeDocument': {

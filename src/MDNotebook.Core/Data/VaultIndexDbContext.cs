@@ -25,6 +25,8 @@ public sealed class VaultIndexDbContext : DbContext
         modelBuilder.Entity<IndexedNoteEntity>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.RelativePath).UseCollation("NOCASE");
+            entity.Property(e => e.NoteName).UseCollation("NOCASE");
             entity.HasIndex(e => e.RelativePath).IsUnique();
             entity.HasIndex(e => e.NoteName);
         });
@@ -32,6 +34,9 @@ public sealed class VaultIndexDbContext : DbContext
         modelBuilder.Entity<IndexedLinkEntity>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.SourceRelativePath).UseCollation("NOCASE");
+            entity.Property(e => e.SourceNoteName).UseCollation("NOCASE");
+            entity.Property(e => e.TargetName).UseCollation("NOCASE");
             entity.HasIndex(e => e.SourceRelativePath);
             entity.HasIndex(e => e.TargetName);
         });
@@ -39,6 +44,8 @@ public sealed class VaultIndexDbContext : DbContext
         modelBuilder.Entity<IndexedTagEntity>(entity =>
         {
             entity.HasKey(e => e.Id);
+            entity.Property(e => e.NoteRelativePath).UseCollation("NOCASE");
+            entity.Property(e => e.Tag).UseCollation("NOCASE");
             entity.HasIndex(e => e.NoteRelativePath);
             entity.HasIndex(e => e.Tag);
         });

@@ -4,6 +4,92 @@
 
 ---
 
+## 2026-12-10 - v1.3.2
+
+### 目標
+降低長筆記打字延遲與閒置時的背景 IO：編輯器不再每次按鍵序列化全文、Live Preview 區塊掃描只隨文件變動重算，並讓自動儲存不再每 2 秒執行全文未連結提及掃描與局部圖譜重建。
+
+### 變更
+- `web-editor/src/editor.js`：`emitPlugin` 將 `doc.toString()` 移到 200ms debounce callback 內，只有真正送出時才序列化全文。
+- `web-editor/src/editor.js`：新增 `scanBlockRanges(doc)` 只掃描 frontmatter／圍籬／區塊公式，結果與游標選取無關；`liveBlockField` 在僅選取變動時沿用快取區塊位置，只有 `docChanged` 才重掃，並改用 `doc.iterLines()` 降低逐行取得成本。
+- `ViewModels/MainViewModel.cs`：`RefreshActiveNoteInspectorsAsync` 改為可參數化（`includeUnlinkedMentions`、`includeLocalGraph`）；`SaveTabAsync` 只做大綱／已連結反向連結／出向連結的輕量更新，略過全文未連結提及與局部圖譜。
+- `Views/MainWindow.xaml.cs`：切換到反向連結或局部圖譜面板時，才觸發對應的昂貴查詢，確保面板資料仍為最新。
+
+### 問題與解法
+- 游標移動會在 `StateField.update` 觸發整份文件重掃 → 將「掃描」與「依選取決定隱藏」拆開，選取變動只重建裝飾、不重掃全文。
+- 編輯器每次輸入都做 `doc.toString()` 造成大字串配置 → 延後到 debounce 到期才序列化。
+
+### 待辦
+- 未連結提及在面板持續開啟、僅編輯同一篇時不會即時更新，需切換面板或筆記才會重算；後續可加入面板可見時的長 debounce 更新。
+
+## 2026-12-10 - v1.3.1
+
+### 目標
+修正版面操作體驗：側欄拖曳把手游標、工具列插入後焦點遺失，以及窄視窗工具列被裁切。
+
+### 變更
+- `Views/Controls/ResizeCursorBorder.cs`：新增繼承 `Border` 的控制項，以 `ProtectedCursor` 設定水平調整游標。
+- `Views/MainWindow.xaml`：左右側欄拖曳把手改用 `ResizeCursorBorder`。
+- `Views/Controls/WrapPanel.cs`：新增可換行的自製版面，支援水平／垂直間距。
+- `Views/Controls/MarkdownEditorView.xaml`：格式化工具列由水平 `ScrollViewer` 改為 `WrapPanel`，寬度不足時自動換到下一行。
+- `Views/Controls/MarkdownEditorView.xaml.cs`：新增 `FocusEditor()`，於 `formatAction`／`insertText` 後把原生焦點還給 WebView2。
+
+### 問題與解法
+- 工具列按鈕取得原生鍵盤焦點，導致 Ctrl+Z 需先點內容才生效 → 送出訊息後以 `DispatcherQueue` 延後呼叫 `EditorWebView.Focus(FocusState.Programmatic)`。
+- WinUI 3 `ProtectedCursor` 為 `protected`，無法直接設定於一般 `Border` → 以衍生類別在建構子設定。
+
+### 待辦
+- 尚未實測高 DPI 與多螢幕下的工具列換行外觀。
+
+## 2026-12-10 - v1.3.0
+
+### 目標
+提升高頻操作效率與資料安全：可調整版面、可導覽的編輯流程、搜尋可讀性、工作階段還原，以及外部變更衝突保護。
+
+### 變更
+- `MainWindow`：左右側欄寬度拖曳與記憶；上一頁／下一頁按鈕與 `Alt+←/→`；新增 `Ctrl+W`、`Ctrl+Tab`、`Ctrl+Shift+T`、`Ctrl+E`、`F2`；快速切換器／指令面板改為非模態浮層。
+- `MainViewModel`：導覽歷史、最近開啟筆記、關閉頁籤重開、工作階段保存／還原、外部變更偵測（以寫入時間比對）、多選批次移動／刪除、游標狀態列。
+- `FileTreeNodeViewModel`：檔名篩選可見性與節點定位。
+- 搜尋：命中行高亮、結果摘要、資料夾篩選（沿用索引服務既有 `folderFilter`）。
+- 圖譜：資料夾／標籤篩選與節點搜尋；`graph.js` 新增 `focusNode`。
+- 編輯器：`editor.js` 回傳 `cursorStats`；工具列新增溢出選單。
+- 設定頁：5 款主題改為色卡預覽。
+- 在地化：主要介面與指令文案集中至 `Resources.resw`；新增 `FuzzyMatcher` 與搜尋片段測試。
+
+### 問題與解法
+- 外部變更若只比對內容，會在手動重新整理且分頁未儲存時誤判衝突 → 改為比對 `LastWriteTimeUtc` 與上次同步時間，並在本機儲存／重新載入後更新時間戳。
+- WinUI `TreeView` 多重選取模式下程式選取節點可能拋出例外 → 以 try/catch 保護，仍保留展開定位。
+
+### 待辦
+- 少數編輯器工具列 tooltip 與舊有對話框文案仍可再逐步遷移至 `.resw`。
+- 尚未在多螢幕環境實測側欄寬度還原。
+
+## 2026-12-10 - v1.2.2
+
+### 目標
+降低大知識庫的索引與圖譜成本，強化資料完整性與可觀測性。
+
+### 變更
+- `VaultIndexService`：變更偵測只投影時間戳欄位；`NotesFts` 改為 external-content + trigger 同步；加入 schema 版本自動重建；欄位改用 `NOCASE` collation；局部圖譜改直接 BFS；新增 `GetNoteSummaryAsync`、`GetNotesReferencingNameAsync`；取消時不再吞例外。
+- `VaultIndexDbContext`：`RelativePath`／`NoteName`／`Links`／`Tags` 欄位設定 `NOCASE`。
+- `MainViewModel`：索引刷新改合併 pending 事件不丟失；存檔只更新該篇摘要與檢視器、全域圖譜延後重建；自動補全以簽章比對避免重送；開啟新知識庫時取消舊索引。
+- `VaultService`：重新命名僅改寫索引標示的引用檔；孤兒附件改為單次解碼語料比對。
+- `Assets/Web/graph.js`：節點上限 700 並以空間雜湊降低排斥力計算複雜度。
+- `web-editor/src/editor.js`：內容變更去重、提高 debounce，減少跨 WebView2 全文傳輸。
+- `MainWindow`：圖譜資料未變更時不重送 WebView。
+- 新增 `FileLoggerProvider`，Release 版寫入 `%AppData%/MDNotebook/logs`。
+- 新增 4 個 Core 回歸測試（增量索引、刪除同步、引用查詢改名、局部圖譜）。
+
+### 問題與解法
+- external-content FTS 需 trigger 同步且 rowid 對齊 `Notes.Id`；以 `INSERT INTO NotesFts(NotesFts) VALUES('rebuild')` 處理首次回填。
+- 舊索引 schema 不相容 → 以 `PRAGMA user_version` 偵測後直接重建（索引可由檔案還原）。
+
+### 待辦
+- 搜尋候選量極大時的 IN 參數上限仍可再以 SQL join 優化。
+- WebView2 橋接尚未全面改為 source-generated DTO。
+
+---
+
 ## 2026-12-10 - v1.2.1（文件與發佈）
 
 ### 目標

@@ -1,3 +1,4 @@
+using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.Services;
 using Com.MdNotebook.App.ViewModels;
 using Com.MdNotebook.App.Views;
@@ -29,6 +30,11 @@ public sealed partial class App : Application
 #if DEBUG
                 logging.AddDebug();
 #endif
+                var logDirectory = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "MDNotebook",
+                    "logs");
+                logging.AddProvider(new FileLoggerProvider(logDirectory));
             })
             .ConfigureServices(services =>
             {

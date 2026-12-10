@@ -2,7 +2,8 @@
 <UserControl
     x:Class="Com.MdNotebook.App.Views.Controls.MarkdownEditorView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Com.MdNotebook.App.Views.Controls">
 
     <Grid Background="{ThemeResource AppSurfaceBackgroundBrush}">
         <Grid.RowDefinitions>
@@ -24,14 +25,12 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <ScrollViewer
+                <controls:WrapPanel
                     Grid.Column="0"
-                    HorizontalScrollMode="Auto"
-                    HorizontalScrollBarVisibility="Hidden"
-                    VerticalScrollMode="Disabled"
-                    VerticalScrollBarVisibility="Disabled"
-                    Margin="0,0,8,0">
-                    <StackPanel Orientation="Horizontal" Spacing="2">
+                    HorizontalSpacing="2"
+                    VerticalSpacing="2"
+                    Margin="0,0,8,0"
+                    VerticalAlignment="Center">
                         <!-- 復原 / 重做 -->
                         <Button
                             Click="OnFormatUndoClick"
@@ -217,8 +216,45 @@
                             ToolTipService.ToolTip="在筆記內尋找與取代 (Ctrl+F)">
                             <FontIcon Glyph="&#xE721;" FontSize="14" />
                         </Button>
-                    </StackPanel>
-                </ScrollViewer>
+
+                        <!-- 更多格式（窄視窗時的溢出選單） -->
+                        <Button
+                            Style="{StaticResource ToolbarIconButtonStyle}"
+                            AutomationProperties.Name="更多格式"
+                            ToolTipService.ToolTip="更多格式與插入選項">
+                            <FontIcon Glyph="&#xE712;" FontSize="14" />
+                            <Button.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="復原 (Ctrl+Z)" Click="OnFormatUndoClick" />
+                                    <MenuFlyoutItem Text="重做 (Ctrl+Y)" Click="OnFormatRedoClick" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="粗體 (Ctrl+B)" Click="OnFormatBoldClick" />
+                                    <MenuFlyoutItem Text="斜體 (Ctrl+I)" Click="OnFormatItalicClick" />
+                                    <MenuFlyoutItem Text="刪除線 (Ctrl+Shift+X)" Click="OnFormatStrikethroughClick" />
+                                    <MenuFlyoutItem Text="螢光標記 (Ctrl+Shift+H)" Click="OnFormatHighlightClick" />
+                                    <MenuFlyoutItem Text="行內程式碼" Click="OnFormatCodeClick" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="項目符號清單" Click="OnFormatBulletListClick" />
+                                    <MenuFlyoutItem Text="編號清單" Click="OnFormatOrderedListClick" />
+                                    <MenuFlyoutItem Text="待辦清單" Click="OnFormatTaskClick" />
+                                    <MenuFlyoutItem Text="引用區塊" Click="OnFormatQuoteClick" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="雙向連結 (Ctrl+K)" Click="OnFormatWikiLinkClick" />
+                                    <MenuFlyoutItem Text="超連結" Click="OnFormatLinkClick" />
+                                    <MenuFlyoutItem Text="插入圖片" Click="OnFormatImageClick" />
+                                    <MenuFlyoutItem Text="程式碼區塊" Click="OnFormatCodeBlockClick" />
+                                    <MenuFlyoutItem Text="插入表格" Click="OnFormatTableClick" />
+                                    <MenuFlyoutItem Text="分隔線" Click="OnFormatHrClick" />
+                                    <MenuFlyoutItem Text="行內公式" Click="OnFormatMathInlineClick" />
+                                    <MenuFlyoutItem Text="區塊公式" Click="OnFormatMathBlockClick" />
+                                    <MenuFlyoutItem Text="Mermaid 圖表" Click="OnFormatMermaidClick" />
+                                    <MenuFlyoutItem Text="提示區塊 (Callout)" Click="OnFormatCalloutClick" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="尋找與取代 (Ctrl+F)" Click="OnFormatFindClick" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                </controls:WrapPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
                     <Button

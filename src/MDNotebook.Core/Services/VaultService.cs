@@ -161,6 +161,7 @@ public sealed class VaultService : IDisposable
     public async Task<string> RenameItemAsync(
         string oldRelativePath,
         string newName,
+        IReadOnlyCollection<string>? referencingPaths = null,
         CancellationToken cancellationToken = default)
     {
         EnsureVaultOpen();
@@ -198,10 +199,23 @@ public sealed class VaultService : IDisposable
         {
             File.Move(oldFullPath, newFullPath);
 
-            // Auto-update all [[WikiLinks]] across the vault pointing to the renamed note
-            var allNotes = GetAllMarkdownRelativePaths();
-            foreach (var relPath in allNotes)
+            // Auto-update [[WikiLinks]] pointing to the renamed note. Only files
+            // known (via the index) to link to it need to be read; when the index
+            // is unavailable (`null`) fall back to scanning the whole vault.
+            var candidatePaths = referencingPaths ?? GetAllMarkdownRelativePaths();
+            foreach (var relPath in candidatePaths)
             {
+                if (string.Equals(relPath, oldRelativePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var fullPath = GetFullPath(relPath);
+                if (!File.Exists(fullPath))
+                {
+                    continue;
+                }
+
                 var content = await ReadNoteAsync(relPath, cancellationToken).ConfigureAwait(false);
                 var updated = _parser.RewriteWikiLinks(content, oldNoteName, newNoteName);
                 if (!string.Equals(content, updated, StringComparison.Ordinal))
@@ -329,6 +343,8 @@ public sealed class VaultService : IDisposable
         }
 
         var combinedCorpus = string.Join("\n", allContents);
+        // Decoding once also covers URL-encoded references (e.g. spaces as %20),
+        // so each attachment only needs two substring checks.
         var decodedCorpus = Uri.UnescapeDataString(combinedCorpus);
 
         var orphans = new List<OrphanAttachmentItem>();
@@ -337,15 +353,9 @@ public sealed class VaultService : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             var relPath = GetRelativePath(file.FullName);
             var fileName = file.Name;
-            var encodedRel = Uri.EscapeDataString(relPath).Replace("%2F", "/", StringComparison.OrdinalIgnoreCase);
-            var encodedName = Uri.EscapeDataString(fileName);
 
             var isReferenced =
-                combinedCorpus.Contains(relPath, StringComparison.OrdinalIgnoreCase) ||
-                combinedCorpus.Contains(encodedRel, StringComparison.OrdinalIgnoreCase) ||
                 decodedCorpus.Contains(relPath, StringComparison.OrdinalIgnoreCase) ||
-                combinedCorpus.Contains(fileName, StringComparison.OrdinalIgnoreCase) ||
-                combinedCorpus.Contains(encodedName, StringComparison.OrdinalIgnoreCase) ||
                 decodedCorpus.Contains(fileName, StringComparison.OrdinalIgnoreCase);
 
             if (!isReferenced)

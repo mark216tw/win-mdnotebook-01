@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Com.MdNotebook.App.Helpers;
+using Com.MdNotebook.App.ViewModels;
 using Com.MdNotebook.Core.Models;
 using Com.MdNotebook.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,6 +50,7 @@ public sealed partial class MarkdownEditorView : UserControl
     public event EventHandler? ExportPdfRequested;
     public event EventHandler? ExportHtmlRequested;
     public event EventHandler? PrintRequested;
+    public event EventHandler<EditorCursorStats>? CursorStatsChanged;
 
     public MarkdownEditorView()
     {
@@ -304,6 +306,7 @@ public sealed partial class MarkdownEditorView : UserControl
         if (_isReady)
         {
             PostMessage(new { type = "insertText", text });
+            FocusEditor();
         }
     }
 
@@ -348,6 +351,15 @@ public sealed partial class MarkdownEditorView : UserControl
 
                     break;
 
+                case "cursorStats":
+                    {
+                        var line = root.TryGetProperty("line", out var lineProp) && lineProp.TryGetInt32(out var l) ? l : 1;
+                        var column = root.TryGetProperty("column", out var colProp) && colProp.TryGetInt32(out var c) ? c : 1;
+                        var selected = root.TryGetProperty("selectedCharacters", out var selProp) && selProp.TryGetInt32(out var s) ? s : 0;
+                        CursorStatsChanged?.Invoke(this, new EditorCursorStats(line, column, selected));
+                        break;
+                    }
+
                 case "openWikiLink":
                     var target = root.TryGetProperty("target", out var tProp) ? tProp.GetString() ?? string.Empty : string.Empty;
                     var anchor = root.TryGetProperty("anchor", out var aProp) ? aProp.GetString() : null;
@@ -373,27 +385,27 @@ public sealed partial class MarkdownEditorView : UserControl
                     break;
 
                 case "exportHtmlReady":
-                {
-                    var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
-                    var html = root.TryGetProperty("html", out var htmlProp) ? htmlProp.GetString() ?? string.Empty : string.Empty;
-                    if (_exportHtmlWaiters.TryGetValue(reqId, out var tcs))
                     {
-                        tcs.TrySetResult(html);
-                    }
+                        var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
+                        var html = root.TryGetProperty("html", out var htmlProp) ? htmlProp.GetString() ?? string.Empty : string.Empty;
+                        if (_exportHtmlWaiters.TryGetValue(reqId, out var tcs))
+                        {
+                            tcs.TrySetResult(html);
+                        }
 
-                    break;
-                }
+                        break;
+                    }
 
                 case "printReady":
-                {
-                    var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
-                    if (_printReadyWaiters.TryGetValue(reqId, out var tcs))
                     {
-                        tcs.TrySetResult(true);
-                    }
+                        var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
+                        if (_printReadyWaiters.TryGetValue(reqId, out var tcs))
+                        {
+                            tcs.TrySetResult(true);
+                        }
 
-                    break;
-                }
+                        break;
+                    }
             }
         }
         catch (Exception ex)
@@ -427,6 +439,12 @@ public sealed partial class MarkdownEditorView : UserControl
         }
 
         PostMessage(new { type = "formatAction", action });
+        FocusEditor();
+    }
+
+    private void FocusEditor()
+    {
+        DispatcherQueue.TryEnqueue(() => EditorWebView.Focus(FocusState.Programmatic));
     }
 
     private void UpdateModeButtonVisuals()

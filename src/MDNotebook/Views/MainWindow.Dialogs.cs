@@ -1,8 +1,11 @@
 using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.ViewModels;
+using Com.MdNotebook.Core.Helpers;
 using Com.MdNotebook.Core.Models;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 
 namespace Com.MdNotebook.App.Views;
 
@@ -114,148 +117,273 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task ShowQuickSwitcherAsync()
+    private Task ShowQuickSwitcherAsync()
     {
         if (!_viewModel.HasOpenVault)
+        {
+            return Task.CompletedTask;
+        }
+
+        OpenPalette(notesMode: true);
+        return Task.CompletedTask;
+    }
+
+    private Task ShowCommandPaletteAsync()
+    {
+        OpenPalette(notesMode: false);
+        return Task.CompletedTask;
+    }
+
+    private void OpenPalette(bool notesMode)
+    {
+        _paletteIsNotesMode = notesMode;
+        BuildPaletteCommands();
+
+        PaletteSearchBox.Text = string.Empty;
+        PaletteHintText.Text = notesMode
+            ? ResourceHelper.GetString("Palette_HintNotes", "↑↓ 選擇 · Enter 開啟或建立 · Esc 取消")
+            : ResourceHelper.GetString("Palette_HintCommands", "↑↓ 選擇 · Enter 執行 · Esc 取消");
+        BuildPaletteItems(string.Empty);
+        PaletteOverlay.Visibility = Visibility.Visible;
+        DispatcherQueue.TryEnqueue(() => PaletteSearchBox.Focus(FocusState.Programmatic));
+    }
+
+    private void ClosePalette()
+    {
+        PaletteOverlay.Visibility = Visibility.Collapsed;
+        PaletteListView.ItemsSource = null;
+        _paletteItems = [];
+    }
+
+    private void OnPaletteOverlayTapped(object sender, TappedRoutedEventArgs e)
+    {
+        ClosePalette();
+    }
+
+    private void OnPalettePanelTapped(object sender, TappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+    }
+
+    private void OnPaletteSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        BuildPaletteItems(PaletteSearchBox.Text);
+    }
+
+    private void OnPaletteSearchKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case VirtualKey.Escape:
+                e.Handled = true;
+                ClosePalette();
+                break;
+            case VirtualKey.Down:
+                e.Handled = true;
+                if (_paletteItems.Count > 0)
+                {
+                    PaletteListView.SelectedIndex = Math.Min(PaletteListView.SelectedIndex + 1, _paletteItems.Count - 1);
+                    PaletteListView.ScrollIntoView(PaletteListView.SelectedItem);
+                }
+
+                break;
+            case VirtualKey.Up:
+                e.Handled = true;
+                if (_paletteItems.Count > 0)
+                {
+                    PaletteListView.SelectedIndex = Math.Max(PaletteListView.SelectedIndex - 1, 0);
+                    PaletteListView.ScrollIntoView(PaletteListView.SelectedItem);
+                }
+
+                break;
+            case VirtualKey.Enter:
+                e.Handled = true;
+                _ = InvokePaletteSelectionAsync();
+                break;
+        }
+    }
+
+    private void OnPaletteItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is PaletteItemViewModel item)
+        {
+            PaletteListView.SelectedItem = item;
+            _ = InvokePaletteSelectionAsync();
+        }
+    }
+
+    private void BuildPaletteItems(string query)
+    {
+        var trimmed = query.Trim();
+        var items = new List<PaletteItemViewModel>();
+
+        if (_paletteIsNotesMode)
+        {
+            var scored = new List<(NoteSummary Note, int Score)>();
+            foreach (var note in _viewModel.AllNotes)
+            {
+                var best = Com.MdNotebook.Core.Helpers.FuzzyMatcher.Score(trimmed, note.NoteName);
+                foreach (var alias in note.Aliases)
+                {
+                    best = Math.Max(best, Com.MdNotebook.Core.Helpers.FuzzyMatcher.Score(trimmed, alias));
+                }
+
+                if (best < 0)
+                {
+                    best = Com.MdNotebook.Core.Helpers.FuzzyMatcher.Score(trimmed, note.RelativePath);
+                }
+
+                if (best >= 0)
+                {
+                    scored.Add((note, best));
+                }
+            }
+
+            var recentOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (var index = 0; index < _viewModel.RecentNotePaths.Count; index++)
+            {
+                recentOrder.TryAdd(_viewModel.RecentNotePaths[index], index);
+            }
+
+            var ranked = (trimmed.Length == 0
+                    ? scored
+                        .OrderBy(x => recentOrder.TryGetValue(x.Note.RelativePath, out var order) ? order : int.MaxValue)
+                        .ThenBy(x => x.Note.NoteName, StringComparer.CurrentCultureIgnoreCase)
+                    : scored
+                        .OrderByDescending(x => x.Score)
+                        .ThenBy(x => x.Note.NoteName, StringComparer.CurrentCultureIgnoreCase))
+                .Take(100)
+                .ToList();
+
+            if (!string.IsNullOrWhiteSpace(trimmed) &&
+                !ranked.Any(x => string.Equals(x.Note.NoteName, trimmed, StringComparison.OrdinalIgnoreCase)))
+            {
+                items.Add(new PaletteItemViewModel
+                {
+                    Title = ResourceHelper.Format("Palette_CreateItemFormat", trimmed),
+                    Subtitle = ResourceHelper.GetString("Palette_CreateItemSubtitle", "按下 Enter 建立新筆記"),
+                    Glyph = "\uE70F",
+                    CreateNoteName = trimmed,
+                });
+            }
+
+            items.AddRange(ranked.Select(x => new PaletteItemViewModel
+            {
+                Title = x.Note.NoteName,
+                Subtitle = x.Note.RelativePath,
+                Glyph = "\uE8A5",
+                Note = x.Note,
+            }));
+        }
+        else
+        {
+            items.AddRange(_paletteCommands.Keys
+                .Select(name => (Name: name, Score: Com.MdNotebook.Core.Helpers.FuzzyMatcher.Score(trimmed, name)))
+                .Where(x => x.Score >= 0)
+                .OrderByDescending(x => x.Score)
+                .ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase)
+                .Select(x => new PaletteItemViewModel
+                {
+                    Title = x.Name,
+                    Subtitle = ResourceHelper.GetString("Palette_CommandSubtitle", "指令"),
+                    Glyph = "\uE756",
+                    CommandName = x.Name,
+                }));
+        }
+
+        _paletteItems = items;
+        PaletteListView.ItemsSource = items;
+        PaletteListView.SelectedIndex = items.Count > 0 ? 0 : -1;
+    }
+
+    private void BuildPaletteCommands()
+    {
+        static string L(string key, string fallback) => ResourceHelper.GetString(key, fallback);
+
+        _paletteCommands.Clear();
+        _paletteCommands[L("Cmd_NewNote", "新增筆記")] = () => PromptCreateNoteAsync(null);
+        _paletteCommands[L("Cmd_DailyNote", "開啟或建立今日筆記")] = () => _viewModel.OpenDailyNoteAsync();
+        _paletteCommands[L("Cmd_OpenGraph", "開啟全域關聯圖譜")] = () =>
+        {
+            _viewModel.OpenOrFocusGlobalGraphTab();
+            return Task.CompletedTask;
+        };
+        _paletteCommands[L("Cmd_ApplyTemplate", "套用範本至目前筆記")] = ShowTemplatePickerAsync;
+        _paletteCommands[L("Cmd_LivePreview", "切換至即時預覽模式")] = () =>
+        {
+            EditorView.SetMode(EditorViewMode.LivePreview);
+            _viewModel.SetActiveTabViewMode(EditorViewMode.LivePreview);
+            return Task.CompletedTask;
+        };
+        _paletteCommands[L("Cmd_ReadingMode", "切換至閱讀模式")] = () =>
+        {
+            EditorView.SetMode(EditorViewMode.Reading);
+            _viewModel.SetActiveTabViewMode(EditorViewMode.Reading);
+            return Task.CompletedTask;
+        };
+        _paletteCommands[L("Cmd_SourceMode", "切換至原始碼模式")] = () =>
+        {
+            EditorView.SetMode(EditorViewMode.Source);
+            _viewModel.SetActiveTabViewMode(EditorViewMode.Source);
+            return Task.CompletedTask;
+        };
+        _paletteCommands[L("Cmd_OpenSettings", "開啟設定")] = () =>
+        {
+            _viewModel.OpenOrFocusSettingsTab();
+            return Task.CompletedTask;
+        };
+        _paletteCommands[L("Cmd_ToggleSplit", "切換左右分割畫面")] = async () =>
+        {
+            if (_viewModel.IsSplitViewOpen)
+            {
+                _viewModel.CloseSplitView();
+            }
+            else if (_viewModel.ActiveTab is { Kind: TabKind.Note, RelativePath: not null } active)
+            {
+                await _viewModel.OpenInSplitViewAsync(active.RelativePath);
+            }
+        };
+        _paletteCommands[L("Cmd_ToggleBookmark", "加入或移除目前筆記書籤")] = async () =>
+        {
+            if (_viewModel.ActiveTab is { Kind: TabKind.Note, RelativePath: not null } active)
+            {
+                await _viewModel.ToggleBookmarkAsync(active.RelativePath);
+            }
+        };
+        _paletteCommands[L("Cmd_Back", "回到上一頁")] = () => _viewModel.NavigateBackAsync();
+        _paletteCommands[L("Cmd_Forward", "前往下一頁")] = () => _viewModel.NavigateForwardAsync();
+        _paletteCommands[L("Cmd_ReopenClosedTab", "重新開啟關閉的頁籤")] = async () =>
+        {
+            await _viewModel.ReopenLastClosedTabAsync();
+        };
+        _paletteCommands[L("Cmd_ExportPdf", "匯出目前筆記為 PDF")] = () => ExportTabToPdfAsync(EditorView, _viewModel.ActiveTab);
+        _paletteCommands[L("Cmd_ExportHtml", "匯出目前筆記為獨立 HTML")] = () => ExportTabToHtmlAsync(EditorView, _viewModel.ActiveTab);
+        _paletteCommands[L("Cmd_Print", "列印目前筆記")] = () => EditorView.PrintAsync();
+        _paletteCommands[L("Cmd_Orphans", "清理孤立附件")] = ShowOrphanAttachmentsDialogAsync;
+        _paletteCommands[L("Cmd_RefreshVault", "重新整理知識庫與索引")] = () => _viewModel.RefreshVaultAsync();
+    }
+
+    private async Task InvokePaletteSelectionAsync()
+    {
+        if (PaletteListView.SelectedItem is not PaletteItemViewModel item)
         {
             return;
         }
 
-        var searchBox = new TextBox { PlaceholderText = "輸入筆記名稱或別名以快速切換或建立…" };
-        var list = new ListView
-        {
-            Height = 280,
-            SelectionMode = ListViewSelectionMode.Single,
-            ItemsSource = _viewModel.AllNotes.ToList(),
-        };
+        ClosePalette();
 
-        void RefreshList()
+        if (item.Note is not null)
         {
-            var q = searchBox.Text.Trim();
-            var filtered = string.IsNullOrEmpty(q)
-                ? _viewModel.AllNotes.ToList()
-                : _viewModel.AllNotes
-                    .Where(n => n.NoteName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                                n.Aliases.Any(a => a.Contains(q, StringComparison.OrdinalIgnoreCase)))
-                    .ToList();
-            list.ItemsSource = filtered;
-            if (filtered.Count > 0)
-            {
-                list.SelectedIndex = 0;
-            }
+            await _viewModel.OpenNoteTabAsync(item.Note.RelativePath);
         }
-
-        searchBox.TextChanged += (_, _) => RefreshList();
-        RefreshList();
-
-        var panel = new StackPanel { Spacing = 8, Width = 460 };
-        panel.Children.Add(searchBox);
-        panel.Children.Add(list);
-
-        var dialog = new ContentDialog
+        else if (!string.IsNullOrWhiteSpace(item.CreateNoteName))
         {
-            Title = "快速切換筆記",
-            Content = panel,
-            PrimaryButtonText = "開啟 / 建立",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = RootGrid.XamlRoot,
-        };
-
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-        {
-            if (list.SelectedItem is NoteSummary selected)
-            {
-                await _viewModel.OpenNoteTabAsync(selected.RelativePath);
-            }
-            else if (!string.IsNullOrWhiteSpace(searchBox.Text))
-            {
-                await _viewModel.CreateNoteAsync(searchBox.Text.Trim());
-            }
+            await _viewModel.CreateNoteAsync(item.CreateNoteName);
         }
-    }
-
-    private async Task ShowCommandPaletteAsync()
-    {
-        var commands = new List<(string Name, Func<Task> Action)>
+        else if (!string.IsNullOrWhiteSpace(item.CommandName) &&
+                 _paletteCommands.TryGetValue(item.CommandName, out var action))
         {
-            ("新增筆記", () => PromptCreateNoteAsync(null)),
-            ("開啟或建立今日筆記", () => _viewModel.OpenDailyNoteAsync()),
-            ("開啟全域關聯圖譜", () => { _viewModel.OpenOrFocusGlobalGraphTab(); return Task.CompletedTask; }),
-            ("套用範本至目前筆記", ShowTemplatePickerAsync),
-            ("切換至即時預覽模式", () => { EditorView.SetMode(EditorViewMode.LivePreview); _viewModel.SetActiveTabViewMode(EditorViewMode.LivePreview); return Task.CompletedTask; }),
-            ("切換至閱讀模式", () => { EditorView.SetMode(EditorViewMode.Reading); _viewModel.SetActiveTabViewMode(EditorViewMode.Reading); return Task.CompletedTask; }),
-            ("切換至原始碼模式", () => { EditorView.SetMode(EditorViewMode.Source); _viewModel.SetActiveTabViewMode(EditorViewMode.Source); return Task.CompletedTask; }),
-            ("開啟設定", () => { _viewModel.OpenOrFocusSettingsTab(); return Task.CompletedTask; }),
-            ("切換左右分割畫面", async () =>
-            {
-                if (_viewModel.IsSplitViewOpen)
-                {
-                    _viewModel.CloseSplitView();
-                }
-                else if (_viewModel.ActiveTab is { Kind: TabKind.Note, RelativePath: not null } active)
-                {
-                    await _viewModel.OpenInSplitViewAsync(active.RelativePath);
-                }
-            }),
-            ("加入或移除目前筆記書籤", async () =>
-            {
-                if (_viewModel.ActiveTab is { Kind: TabKind.Note, RelativePath: not null } active)
-                {
-                    await _viewModel.ToggleBookmarkAsync(active.RelativePath);
-                }
-            }),
-            ("匯出目前筆記為 PDF", () => ExportTabToPdfAsync(EditorView, _viewModel.ActiveTab)),
-            ("匯出目前筆記為獨立 HTML", () => ExportTabToHtmlAsync(EditorView, _viewModel.ActiveTab)),
-            ("列印目前筆記", () => EditorView.PrintAsync()),
-            ("清理孤立附件", ShowOrphanAttachmentsDialogAsync),
-            ("重新整理知識庫與索引", () => _viewModel.RefreshVaultAsync()),
-        };
-
-        var searchBox = new TextBox { PlaceholderText = "輸入指令名稱…" };
-        var list = new ListView
-        {
-            Height = 280,
-            SelectionMode = ListViewSelectionMode.Single,
-            ItemsSource = commands.Select(c => c.Name).ToList(),
-            SelectedIndex = 0,
-        };
-
-        searchBox.TextChanged += (_, _) =>
-        {
-            var q = searchBox.Text.Trim();
-            var filtered = commands
-                .Where(c => string.IsNullOrEmpty(q) || c.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
-                .Select(c => c.Name)
-                .ToList();
-            list.ItemsSource = filtered;
-            if (filtered.Count > 0)
-            {
-                list.SelectedIndex = 0;
-            }
-        };
-
-        var panel = new StackPanel { Spacing = 8, Width = 460 };
-        panel.Children.Add(searchBox);
-        panel.Children.Add(list);
-
-        var dialog = new ContentDialog
-        {
-            Title = "指令面板",
-            Content = panel,
-            PrimaryButtonText = "執行",
-            CloseButtonText = "取消",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = RootGrid.XamlRoot,
-        };
-
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && list.SelectedItem is string chosenName)
-        {
-            var cmd = commands.FirstOrDefault(c => c.Name == chosenName);
-            if (cmd.Action is not null)
-            {
-                await cmd.Action();
-            }
+            await action();
         }
     }
 

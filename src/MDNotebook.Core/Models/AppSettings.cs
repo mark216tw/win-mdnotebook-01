@@ -23,4 +23,16 @@ public sealed class AppSettings
     public int LocalGraphDepth { get; set; } = 1;
     public Dictionary<string, List<string>> BookmarksByVault { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public WindowStateSettings WindowState { get; set; } = new();
+
+    /// <summary>知識庫路徑；工作階段只在同一個知識庫下還原。</summary>
+    public string? SessionVaultPath { get; set; }
+
+    /// <summary>上次開啟的筆記分頁（相對路徑，依分頁順序）。</summary>
+    public List<string> OpenNotePaths { get; set; } = [];
+
+    public string? ActiveNotePath { get; set; }
+
+    public string? SecondaryNotePath { get; set; }
+
+    public bool IsSplitViewOpen { get; set; }
 }

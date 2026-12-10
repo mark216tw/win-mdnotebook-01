@@ -100,6 +100,12 @@
   <data name="Status_NoVault" xml:space="preserve"><value>尚未開啟知識庫</value></data>
   <data name="Status_WordsFormat" xml:space="preserve"><value>字數：{0}</value></data>
   <data name="Status_LinesFormat" xml:space="preserve"><value>行數：{0}</value></data>
+  <data name="Status_CursorFormat" xml:space="preserve"><value>游標：第 {0} 行，第 {1} 欄</value></data>
+  <data name="Status_SelectedFormat" xml:space="preserve"><value>選取 {0} 字元</value></data>
+  <data name="Status_RefreshingIndex" xml:space="preserve"><value>正在更新索引…</value></data>
+
+  <data name="Search_NoResults" xml:space="preserve"><value>找不到符合的筆記內容</value></data>
+  <data name="Search_ResultSummary" xml:space="preserve"><value>找到 {0} 篇筆記，共 {1} 處符合</value></data>
 
   <data name="Empty_WelcomeTitle" xml:space="preserve"><value>歡迎使用 MD筆記</value></data>
   <data name="Empty_WelcomeSubtitle" xml:space="preserve"><value>開啟本機資料夾作為知識庫，或建立新的預設知識庫以開始撰寫 Markdown 筆記。</value></data>
@@ -156,4 +162,107 @@
   <data name="Empty_NoBookmarks" xml:space="preserve"><value>尚未加入任何書籤，可在筆記工具列或檔案樹右鍵加入常用筆記。</value></data>
   <data name="Dialog_BatchReplaceTitle" xml:space="preserve"><value>確認全域批次取代</value></data>
   <data name="Dialog_OrphanAttachmentsTitle" xml:space="preserve"><value>孤立附件清理工具</value></data>
+  <data name="Dialog_ExternalChangeTitle" xml:space="preserve"><value>筆記已在外部變更</value></data>
+  <data name="Dialog_ExternalChangeMessage" xml:space="preserve"><value>筆記「{0}」已在外部編輯器中變更，且目前分頁仍有未儲存的修改。要重新載入磁碟上的內容，還是保留目前的編輯？</value></data>
+  <data name="Dialog_ReloadFromDisk" xml:space="preserve"><value>重新載入</value></data>
+  <data name="Dialog_KeepLocal" xml:space="preserve"><value>保留目前編輯</value></data>
+  <data name="Action_NavigateBack" xml:space="preserve"><value>上一頁</value></data>
+  <data name="Action_NavigateForward" xml:space="preserve"><value>下一頁</value></data>
+  <data name="Action_CloseTab" xml:space="preserve"><value>關閉頁籤</value></data>
+  <data name="Action_NextTab" xml:space="preserve"><value>下一個頁籤</value></data>
+  <data name="Action_PreviousTab" xml:space="preserve"><value>上一個頁籤</value></data>
+  <data name="Action_ReopenClosedTab" xml:space="preserve"><value>重新開啟關閉的頁籤</value></data>
+  <data name="Action_ToggleReadingMode" xml:space="preserve"><value>切換閱讀模式</value></data>
+  <data name="Action_MoreFormatting" xml:space="preserve"><value>更多格式</value></data>
+
+  <data name="S_Title.Text" xml:space="preserve"><value>設定</value></data>
+  <data name="S_Appearance.Text" xml:space="preserve"><value>外觀與主題</value></data>
+  <data name="S_DisplayMode.Text" xml:space="preserve"><value>顯示模式</value></data>
+  <data name="S_DisplayModeDesc.Text" xml:space="preserve"><value>與配色主題彼此獨立，跟隨系統時會即時同步 Windows 深淺色</value></data>
+  <data name="S_DisplaySystem.Content" xml:space="preserve"><value>跟隨系統</value></data>
+  <data name="S_DisplayLight.Content" xml:space="preserve"><value>淺色模式</value></data>
+  <data name="S_DisplayDark.Content" xml:space="preserve"><value>深色模式</value></data>
+  <data name="S_ThemePalette.Text" xml:space="preserve"><value>配色主題</value></data>
+  <data name="S_Editor.Text" xml:space="preserve"><value>編輯器</value></data>
+  <data name="S_AutoSave.Text" xml:space="preserve"><value>自動儲存</value></data>
+  <data name="S_AutoSaveDesc.Text" xml:space="preserve"><value>停止輸入後自動寫入本地 .md 檔案並更新索引</value></data>
+  <data name="S_DefaultMode.Text" xml:space="preserve"><value>預設檢視模式</value></data>
+  <data name="S_ModeLive.Content" xml:space="preserve"><value>即時預覽</value></data>
+  <data name="S_ModeReading.Content" xml:space="preserve"><value>閱讀模式</value></data>
+  <data name="S_ModeSource.Content" xml:space="preserve"><value>原始碼</value></data>
+  <data name="S_FontSize.Text" xml:space="preserve"><value>字體大小</value></data>
+  <data name="S_Attachments.Text" xml:space="preserve"><value>附件與圖片存放資料夾</value></data>
+  <data name="S_Daily.Text" xml:space="preserve"><value>每日筆記與範本</value></data>
+  <data name="S_DailyFolder.Text" xml:space="preserve"><value>每日筆記資料夾</value></data>
+  <data name="S_DailyFormat.Text" xml:space="preserve"><value>每日筆記日期格式</value></data>
+  <data name="S_TemplatesFolder.Text" xml:space="preserve"><value>範本資料夾</value></data>
+  <data name="S_Graph.Text" xml:space="preserve"><value>關聯圖譜</value></data>
+  <data name="S_GraphOrphans.Text" xml:space="preserve"><value>顯示無連結的孤立筆記</value></data>
+  <data name="S_GraphUnresolved.Text" xml:space="preserve"><value>顯示尚未建立的連結節點</value></data>
+  <data name="S_About.Text" xml:space="preserve"><value>關於 MD筆記</value></data>
+  <data name="S_Privacy.Text" xml:space="preserve"><value>所有筆記與索引均儲存於您的本機裝置，不會上傳任何資料至雲端。</value></data>
+
+  <data name="MW_AppName.Text" xml:space="preserve"><value>MD筆記</value></data>
+  <data name="MW_FilesHeader.Text" xml:space="preserve"><value>檔案總管</value></data>
+  <data name="MW_SearchHeader.Text" xml:space="preserve"><value>全域搜尋與取代</value></data>
+  <data name="MW_SearchPlaceholder.PlaceholderText" xml:space="preserve"><value>搜尋筆記內容…</value></data>
+  <data name="MW_ReplacePlaceholder.PlaceholderText" xml:space="preserve"><value>取代為…</value></data>
+  <data name="MW_ReplaceButton.Content" xml:space="preserve"><value>取代</value></data>
+  <data name="MW_TagsHeader.Text" xml:space="preserve"><value>標籤</value></data>
+  <data name="MW_BookmarksHeader.Text" xml:space="preserve"><value>書籤</value></data>
+  <data name="MW_NoBookmarks.Text" xml:space="preserve"><value>尚未加入任何書籤，可在筆記工具列或檔案樹右鍵加入常用筆記。</value></data>
+  <data name="MW_WelcomeTitle.Text" xml:space="preserve"><value>歡迎使用 MD筆記</value></data>
+  <data name="MW_WelcomeSubtitle.Text" xml:space="preserve"><value>開啟本機資料夾作為知識庫，或建立預設知識庫體驗雙向連結、所見即所得編輯與關聯圖譜。</value></data>
+  <data name="MW_OpenVault.Content" xml:space="preserve"><value>開啟知識庫資料夾</value></data>
+  <data name="MW_CreateSampleVault.Content" xml:space="preserve"><value>建立預設知識庫</value></data>
+  <data name="MW_RecentVaults.Text" xml:space="preserve"><value>最近開啟的知識庫</value></data>
+  <data name="MW_NoTabTitle.Text" xml:space="preserve"><value>尚未開啟任何筆記</value></data>
+  <data name="MW_NoTabSubtitle.Text" xml:space="preserve"><value>從左側檔案樹選取筆記、按 Ctrl+O 快速切換，或點擊下方建立新筆記。</value></data>
+  <data name="MW_CreateNote.Content" xml:space="preserve"><value>建立新筆記</value></data>
+  <data name="MW_Outline.Text" xml:space="preserve"><value>大綱</value></data>
+  <data name="MW_Backlinks.Text" xml:space="preserve"><value>反向連結</value></data>
+  <data name="MW_UnlinkedMentions.Text" xml:space="preserve"><value>未連結提及</value></data>
+  <data name="MW_Outgoing.Text" xml:space="preserve"><value>出向連結</value></data>
+  <data name="MW_NoOutline.Text" xml:space="preserve"><value>此筆記尚無標題大綱</value></data>
+  <data name="MW_NoBacklinks.Text" xml:space="preserve"><value>尚無其他筆記連結至此</value></data>
+  <data name="MW_NoOutgoing.Text" xml:space="preserve"><value>此筆記尚無出向連結</value></data>
+  <data name="MW_FileFilter.PlaceholderText" xml:space="preserve"><value>篩選檔案名稱…</value></data>
+  <data name="MW_GraphSearch.PlaceholderText" xml:space="preserve"><value>搜尋節點…</value></data>
+  <data name="MW_Indexing.Text" xml:space="preserve"><value>正在索引知識庫…</value></data>
+  <data name="MW_Refreshing.Text" xml:space="preserve"><value>正在更新索引…</value></data>
+  <data name="MW_StatusNoVault.Text" xml:space="preserve"><value>尚未開啟知識庫</value></data>
+  <data name="MW_StatusSaved.Text" xml:space="preserve"><value>已儲存</value></data>
+  <data name="MW_WordsZero.Text" xml:space="preserve"><value>字數：0</value></data>
+  <data name="MW_LinesZero.Text" xml:space="preserve"><value>行數：0</value></data>
+  <data name="MW_LivePreviewDefault.Text" xml:space="preserve"><value>即時預覽</value></data>
+  <data name="MW_PalettePlaceholder.PlaceholderText" xml:space="preserve"><value>輸入以搜尋…</value></data>
+  <data name="MW_PaletteHint.Text" xml:space="preserve"><value>↑↓ 選擇 · Enter 開啟 · Esc 取消</value></data>
+
+  <data name="Palette_HintNotes" xml:space="preserve"><value>↑↓ 選擇 · Enter 開啟或建立 · Esc 取消</value></data>
+  <data name="Palette_HintCommands" xml:space="preserve"><value>↑↓ 選擇 · Enter 執行 · Esc 取消</value></data>
+  <data name="Palette_CreateItemFormat" xml:space="preserve"><value>建立筆記「{0}」</value></data>
+  <data name="Palette_CreateItemSubtitle" xml:space="preserve"><value>按下 Enter 建立新筆記</value></data>
+  <data name="Palette_CommandSubtitle" xml:space="preserve"><value>指令</value></data>
+
+  <data name="Cmd_NewNote" xml:space="preserve"><value>新增筆記</value></data>
+  <data name="Cmd_DailyNote" xml:space="preserve"><value>開啟或建立今日筆記</value></data>
+  <data name="Cmd_OpenGraph" xml:space="preserve"><value>開啟全域關聯圖譜</value></data>
+  <data name="Cmd_ApplyTemplate" xml:space="preserve"><value>套用範本至目前筆記</value></data>
+  <data name="Cmd_LivePreview" xml:space="preserve"><value>切換至即時預覽模式</value></data>
+  <data name="Cmd_ReadingMode" xml:space="preserve"><value>切換至閱讀模式</value></data>
+  <data name="Cmd_SourceMode" xml:space="preserve"><value>切換至原始碼模式</value></data>
+  <data name="Cmd_OpenSettings" xml:space="preserve"><value>開啟設定</value></data>
+  <data name="Cmd_ToggleSplit" xml:space="preserve"><value>切換左右分割畫面</value></data>
+  <data name="Cmd_ToggleBookmark" xml:space="preserve"><value>加入或移除目前筆記書籤</value></data>
+  <data name="Cmd_Back" xml:space="preserve"><value>回到上一頁</value></data>
+  <data name="Cmd_Forward" xml:space="preserve"><value>前往下一頁</value></data>
+  <data name="Cmd_ReopenClosedTab" xml:space="preserve"><value>重新開啟關閉的頁籤</value></data>
+  <data name="Cmd_ExportPdf" xml:space="preserve"><value>匯出目前筆記為 PDF</value></data>
+  <data name="Cmd_ExportHtml" xml:space="preserve"><value>匯出目前筆記為獨立 HTML</value></data>
+  <data name="Cmd_Print" xml:space="preserve"><value>列印目前筆記</value></data>
+  <data name="Cmd_Orphans" xml:space="preserve"><value>清理孤立附件</value></data>
+  <data name="Cmd_RefreshVault" xml:space="preserve"><value>重新整理知識庫與索引</value></data>
+  <data name="Menu_DeleteSelectedFormat" xml:space="preserve"><value>刪除選取的 {0} 個項目</value></data>
+  <data name="Dialog_MultiDeleteMessage" xml:space="preserve"><value>確定要刪除下列 {0} 個項目嗎？此操作無法復原。</value></data>
+  <data name="Dialog_MultiDeleteMore" xml:space="preserve"><value>…另有 {0} 個項目</value></data>
 </root>

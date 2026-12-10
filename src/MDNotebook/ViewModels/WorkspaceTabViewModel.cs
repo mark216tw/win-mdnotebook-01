@@ -35,6 +35,9 @@ public sealed class WorkspaceTabViewModel : ObservableObject
         set => SetProperty(ref _relativePath, value);
     }
 
+    /// <summary>上次與磁碟同步（讀取或儲存）時的檔案寫入時間，用於偵測外部變更。</summary>
+    public DateTime LastSyncedWriteTimeUtc { get; set; }
+
     public string Content
     {
         get => _content;

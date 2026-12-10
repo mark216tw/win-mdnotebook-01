@@ -1,15 +1,22 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
+using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.ViewModels;
 using Com.MdNotebook.Core.Models;
+using Com.MdNotebook.Core.Services;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using Windows.UI;
 
 namespace Com.MdNotebook.App.Views.Pages;
 
 public sealed partial class SettingsPage : UserControl
 {
+    private readonly Dictionary<ThemePaletteOption, Button> _themeSwatches = [];
     private MainViewModel? _viewModel;
     private bool _isBinding;
 
@@ -19,6 +26,7 @@ public sealed partial class SettingsPage : UserControl
     {
         InitializeComponent();
         LoadVersionInfo();
+        BuildThemeSwatches();
     }
 
     public void Bind(MainViewModel viewModel)
@@ -30,8 +38,8 @@ public sealed partial class SettingsPage : UserControl
         try
         {
             SelectComboByTag(DisplayModeCombo, s.DisplayMode.ToString());
-            SelectComboByTag(ThemePaletteCombo, s.ThemePalette.ToString());
             SelectComboByTag(DefaultModeCombo, s.DefaultEditorMode.ToString());
+            UpdateThemeSwatchSelection(s.ThemePalette);
             AutoSaveToggle.IsOn = s.AutoSaveEnabled;
             FontSizeSlider.Value = s.EditorFontSize;
             FontSizeValueText.Text = $"{s.EditorFontSize} px";
@@ -85,19 +93,100 @@ public sealed partial class SettingsPage : UserControl
         }
     }
 
-    private async void OnThemePaletteChanged(object sender, SelectionChangedEventArgs e)
+    private async void OnThemePaletteSelected(ThemePaletteOption palette)
     {
-        if (_isBinding || _viewModel is null)
+        if (_viewModel is null)
         {
             return;
         }
 
-        if (ThemePaletteCombo.SelectedItem is ComboBoxItem item &&
-            Enum.TryParse<ThemePaletteOption>(item.Tag?.ToString(), out var palette))
+        _viewModel.ThemeService.ApplyTheme(_viewModel.SettingsService.Current.DisplayMode, palette);
+        UpdateThemeSwatchSelection(palette);
+        await _viewModel.SettingsService.SaveAsync();
+    }
+
+    private void BuildThemeSwatches()
+    {
+        foreach (var palette in Enum.GetValues<ThemePaletteOption>())
         {
-            _viewModel.ThemeService.ApplyTheme(_viewModel.SettingsService.Current.DisplayMode, palette);
-            await _viewModel.SettingsService.SaveAsync();
+            var tokens = ThemePaletteRegistry.GetTokens(palette, false);
+            var colors = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            colors.Children.Add(CreateSwatchBar(tokens.Accent, 28));
+            colors.Children.Add(CreateSwatchBar(tokens.SurfaceBg, 18));
+            colors.Children.Add(CreateSwatchBar(tokens.TextPrimary, 18));
+
+            var name = new TextBlock
+            {
+                Text = GetPaletteName(palette),
+                FontSize = 12,
+                Margin = new Thickness(0, 6, 0, 0),
+            };
+
+            var content = new StackPanel { Spacing = 2 };
+            content.Children.Add(colors);
+            content.Children.Add(name);
+
+            var button = new Button
+            {
+                Tag = palette,
+                Content = content,
+                Padding = new Thickness(8),
+                Width = 104,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(1),
+                BorderBrush = ParseBrush(tokens.Border),
+                CornerRadius = new CornerRadius(8),
+            };
+            AutomationProperties.SetName(button, $"配色主題：{GetPaletteName(palette)}");
+            ToolTipService.SetToolTip(button, GetPaletteName(palette));
+            button.Click += (_, _) => OnThemePaletteSelected(palette);
+
+            _themeSwatches[palette] = button;
+            ThemeSwatchesPanel.Children.Add(button);
         }
+    }
+
+    private static Border CreateSwatchBar(string color, double width) => new()
+    {
+        Width = width,
+        Height = 10,
+        CornerRadius = new CornerRadius(3),
+        Background = ParseBrush(color),
+    };
+
+    private static string GetPaletteName(ThemePaletteOption palette) => palette switch
+    {
+        ThemePaletteOption.WarmYellow => ResourceHelper.GetString("Theme_WarmYellow", "黃色護眼"),
+        ThemePaletteOption.ForestGreen => ResourceHelper.GetString("Theme_ForestGreen", "森林綠"),
+        ThemePaletteOption.TwilightPurple => ResourceHelper.GetString("Theme_TwilightPurple", "暮色紫"),
+        ThemePaletteOption.NeutralGray => ResourceHelper.GetString("Theme_NeutralGray", "中性灰"),
+        _ => ResourceHelper.GetString("Theme_ClassicBlue", "經典藍"),
+    };
+
+    private void UpdateThemeSwatchSelection(ThemePaletteOption palette)
+    {
+        foreach (var (option, button) in _themeSwatches)
+        {
+            var tokens = ThemePaletteRegistry.GetTokens(option, false);
+            var selected = option == palette;
+            button.BorderThickness = new Thickness(selected ? 2 : 1);
+            button.BorderBrush = selected ? ParseBrush(tokens.Accent) : ParseBrush(tokens.Border);
+        }
+    }
+
+    private static SolidColorBrush ParseBrush(string hex)
+    {
+        var span = hex.AsSpan().TrimStart('#');
+        if (span.Length == 6 &&
+            byte.TryParse(span[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var r) &&
+            byte.TryParse(span[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var g) &&
+            byte.TryParse(span[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var b))
+        {
+            return new SolidColorBrush(Color.FromArgb(255, r, g, b));
+        }
+
+        return new SolidColorBrush(Microsoft.UI.Colors.Gray);
     }
 
     private async void OnAutoSaveToggled(object sender, RoutedEventArgs e)

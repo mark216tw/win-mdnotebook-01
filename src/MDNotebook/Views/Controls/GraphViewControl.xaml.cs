@@ -102,6 +102,14 @@ public sealed partial class GraphViewControl : UserControl
         }
     }
 
+    public void FocusNode(string query)
+    {
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            PostMessage(new { type = "focusNode", query });
+        }
+    }
+
     private void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
         try

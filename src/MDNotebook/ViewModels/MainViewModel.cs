@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using System.Text;
 using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.Services;
+using Com.MdNotebook.Core.Helpers;
 using Com.MdNotebook.Core.Models;
 using Com.MdNotebook.Core.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -22,7 +24,17 @@ public sealed partial class MainViewModel : ObservableObject
 
     private readonly Dictionary<WorkspaceTabViewModel, CancellationTokenSource> _autoSaveTokens = [];
     private readonly Dictionary<WorkspaceTabViewModel, CancellationTokenSource> _parseTokens = [];
-    private int _isRefreshingVault;
+    private readonly List<(string RelativePath, int? Line)> _navigationBack = [];
+    private readonly List<(string RelativePath, int? Line)> _navigationForward = [];
+    private readonly List<string> _closedTabs = [];
+    private readonly List<string> _recentNotes = [];
+    private readonly HashSet<string> _externalConflictTabs = new(StringComparer.OrdinalIgnoreCase);
+    private bool _suppressHistory;
+    private int _refreshRunning;
+    private int _refreshPending;
+    private bool _globalGraphDirty;
+    private string? _autocompleteSignature;
+    private CancellationTokenSource? _refreshCts;
 
     public SettingsService SettingsService => _settingsService;
     public ThemeService ThemeService => _themeService;
@@ -59,10 +71,17 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _searchUseRegex;
     private bool _searchCaseSensitive;
     private string _searchTagFilter = string.Empty;
+    private string _searchFolderFilter = string.Empty;
+    private string _searchResultSummary = string.Empty;
+    private string _fileFilterText = string.Empty;
+    private bool _isRefreshing;
     private string _statusSaveText = string.Empty;
     private string _statusWordCountText = string.Empty;
     private string _statusLineCountText = string.Empty;
+    private string _statusCursorText = string.Empty;
     private string _statusModeText = string.Empty;
+    private string _graphTagFilter = string.Empty;
+    private string _graphFolderFilter = string.Empty;
     private GraphData _globalGraphData = new();
     private GraphData _localGraphData = new();
 
@@ -81,10 +100,20 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsSplitViewOpen { get => _isSplitViewOpen; set => SetProperty(ref _isSplitViewOpen, value); }
     public bool SearchCaseSensitive { get => _searchCaseSensitive; set => SetProperty(ref _searchCaseSensitive, value); }
     public string SearchTagFilter { get => _searchTagFilter; set => SetProperty(ref _searchTagFilter, value); }
+    public string SearchFolderFilter { get => _searchFolderFilter; set => SetProperty(ref _searchFolderFilter, value); }
+    public string SearchResultSummary { get => _searchResultSummary; set => SetProperty(ref _searchResultSummary, value); }
+    public string FileFilterText { get => _fileFilterText; set => SetProperty(ref _fileFilterText, value); }
+    public bool IsRefreshing { get => _isRefreshing; set => SetProperty(ref _isRefreshing, value); }
     public string StatusSaveText { get => _statusSaveText; set => SetProperty(ref _statusSaveText, value); }
     public string StatusWordCountText { get => _statusWordCountText; set => SetProperty(ref _statusWordCountText, value); }
     public string StatusLineCountText { get => _statusLineCountText; set => SetProperty(ref _statusLineCountText, value); }
+    public string StatusCursorText { get => _statusCursorText; set => SetProperty(ref _statusCursorText, value); }
     public string StatusModeText { get => _statusModeText; set => SetProperty(ref _statusModeText, value); }
+    public string GraphTagFilter { get => _graphTagFilter; set => SetProperty(ref _graphTagFilter, value); }
+    public string GraphFolderFilter { get => _graphFolderFilter; set => SetProperty(ref _graphFolderFilter, value); }
+    public bool CanGoBack => _navigationBack.Count > 0;
+    public bool CanGoForward => _navigationForward.Count > 0;
+    public IReadOnlyList<string> RecentNotePaths => _recentNotes;
     public GraphData GlobalGraphData { get => _globalGraphData; set => SetProperty(ref _globalGraphData, value); }
     public GraphData LocalGraphData { get => _localGraphData; set => SetProperty(ref _localGraphData, value); }
 
@@ -123,6 +152,7 @@ public sealed partial class MainViewModel : ObservableObject
     public event EventHandler<string>? InsertTextRequested;
     public event EventHandler? GraphDataUpdated;
     public event EventHandler? AutocompleteDataUpdated;
+    public event EventHandler<ExternalContentConflictEventArgs>? ExternalContentConflictDetected;
 
     public MainViewModel(
         SettingsService settingsService,
@@ -157,6 +187,7 @@ public sealed partial class MainViewModel : ObservableObject
         StatusSaveText = ResourceHelper.GetString("Status_Saved", "已儲存");
         StatusWordCountText = ResourceHelper.Format("Status_WordsFormat", 0);
         StatusLineCountText = ResourceHelper.Format("Status_LinesFormat", 0);
+        StatusCursorText = string.Empty;
         StatusModeText = ResourceHelper.GetString("Mode_LivePreview", "即時預覽");
     }
 
@@ -180,6 +211,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task OpenVaultAsync(string vaultPath)
     {
+        // Cancel any index work still running for the previous vault.
+        _refreshCts?.Cancel();
+        _refreshCts?.Dispose();
+        _refreshCts = new CancellationTokenSource();
+
         IsLoading = true;
         ErrorMessage = null;
         try
@@ -195,19 +231,34 @@ public sealed partial class MainViewModel : ObservableObject
 
             CancelAllPendingTimers();
             Tabs.Clear();
+            _navigationBack.Clear();
+            _navigationForward.Clear();
+            _closedTabs.Clear();
+            _recentNotes.Clear();
+            SearchResults.Clear();
+            SearchResultSummary = string.Empty;
+            SearchTagFilter = string.Empty;
+            SearchFolderFilter = string.Empty;
+            GraphTagFilter = string.Empty;
+            GraphFolderFilter = string.Empty;
             ActiveTab = null;
             SecondaryTab = null;
             RefreshBookmarks();
 
             await RefreshVaultAsync();
 
-            // Open welcome note or first note automatically if available
-            var firstNote = AllNotes.FirstOrDefault(n => n.NoteName.Contains("歡迎", StringComparison.OrdinalIgnoreCase))
-                            ?? AllNotes.FirstOrDefault();
-            if (firstNote is not null)
+            if (!await RestoreSessionAsync())
             {
-                await OpenNoteTabAsync(firstNote.RelativePath);
+                // Open welcome note or first note automatically if available
+                var firstNote = AllNotes.FirstOrDefault(n => n.NoteName.Contains("歡迎", StringComparison.OrdinalIgnoreCase))
+                                ?? AllNotes.FirstOrDefault();
+                if (firstNote is not null)
+                {
+                    await OpenNoteTabAsync(firstNote.RelativePath);
+                }
             }
+
+            NotifyHistoryStateChanged();
         }
         catch (Exception ex)
         {
@@ -237,13 +288,47 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        if (Interlocked.CompareExchange(ref _isRefreshingVault, 1, 0) != 0)
+        // Coalesce bursts of file-system events instead of dropping refreshes
+        // that arrive while one is already running.
+        Interlocked.Exchange(ref _refreshPending, 1);
+        if (Interlocked.CompareExchange(ref _refreshRunning, 1, 0) != 0)
         {
             return;
         }
 
+        var cancellationToken = _refreshCts?.Token ?? CancellationToken.None;
+        IsRefreshing = true;
         try
         {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                Interlocked.Exchange(ref _refreshPending, 0);
+                await RefreshVaultCoreAsync(cancellationToken);
+                if (Volatile.Read(ref _refreshPending) == 0)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _refreshRunning, 0);
+            IsRefreshing = false;
+
+            // A request that arrived in the exit window (or a vault switch that
+            // replaced the token) must not be lost.
+            if (HasOpenVault && Volatile.Read(ref _refreshPending) == 1)
+            {
+                _ = RefreshVaultAsync();
+            }
+        }
+    }
+
+    private async Task RefreshVaultCoreAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             var expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             CollectExpandedFolders(FileTree, expandedFolders);
 
@@ -256,21 +341,40 @@ public sealed partial class MainViewModel : ObservableObject
                 FileTree.Add(node);
             }
 
-            await _indexService.InitializeAndIndexVaultAsync();
+            ApplyFileFilter();
+
+            await _indexService.InitializeAndIndexVaultAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            await DetectExternalChangesAsync(cancellationToken);
             await RefreshIndexDerivedDataAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            // Vault switched while indexing; ignore the abandoned refresh.
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "重新整理知識庫失敗");
             ErrorMessage = $"重新整理知識庫失敗：{ex.Message}";
         }
-        finally
-        {
-            Interlocked.Exchange(ref _isRefreshingVault, 0);
-        }
     }
 
     public async Task RefreshIndexDerivedDataAsync()
+    {
+        await RefreshSummariesAsync();
+        await RefreshTagsAsync();
+        await RefreshGlobalGraphAsync();
+
+        if (ActiveTab is { Kind: TabKind.Note, RelativePath: not null })
+        {
+            await RefreshActiveNoteInspectorsAsync(ActiveTab);
+        }
+
+        NotifyAutocompleteIfChanged();
+        GraphDataUpdated?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task RefreshSummariesAsync()
     {
         var summaries = await _indexService.GetAllNoteSummariesAsync();
         AllNotes.Clear();
@@ -278,32 +382,329 @@ public sealed partial class MainViewModel : ObservableObject
         {
             AllNotes.Add(note);
         }
+    }
 
+    private async Task RefreshTagsAsync()
+    {
         var tags = await _indexService.GetTagTreeAsync();
         TagTree.Clear();
         foreach (var t in tags)
         {
             TagTree.Add(t);
         }
-
-        GlobalGraphData = await _indexService.GetGlobalGraphAsync(
-            _settingsService.Current.ShowOrphansInGraph,
-            _settingsService.Current.ShowUnresolvedInGraph);
-
-        if (ActiveTab is { Kind: TabKind.Note, RelativePath: not null })
-        {
-            await RefreshActiveNoteInspectorsAsync(ActiveTab);
-        }
-
-        AutocompleteDataUpdated?.Invoke(this, EventArgs.Empty);
-        GraphDataUpdated?.Invoke(this, EventArgs.Empty);
     }
 
-    public async Task OpenNoteTabAsync(string relativePath, int? targetLine = null)
+    private async Task RefreshGlobalGraphAsync()
+    {
+        GlobalGraphData = await _indexService.GetGlobalGraphAsync(
+            _settingsService.Current.ShowOrphansInGraph,
+            _settingsService.Current.ShowUnresolvedInGraph,
+            string.IsNullOrWhiteSpace(GraphTagFilter) ? null : GraphTagFilter,
+            string.IsNullOrWhiteSpace(GraphFolderFilter) ? null : GraphFolderFilter);
+        _globalGraphDirty = false;
+    }
+
+    public async Task RefreshGlobalGraphWithFiltersAsync()
+    {
+        if (!HasOpenVault)
+        {
+            return;
+        }
+
+        try
+        {
+            await RefreshGlobalGraphAsync();
+            GraphDataUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "套用圖譜篩選失敗");
+            ErrorMessage = $"套用圖譜篩選失敗：{ex.Message}";
+        }
+    }
+
+    private async Task RefreshGlobalGraphTabAsync()
+    {
+        try
+        {
+            await RefreshGlobalGraphAsync();
+            GraphDataUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "延遲重建全域圖譜失敗");
+        }
+    }
+
+    private async Task DetectExternalChangesAsync(CancellationToken cancellationToken)
+    {
+        foreach (var tab in Tabs.Where(t => t.Kind == TabKind.Note && t.RelativePath is not null).ToList())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(_vaultService.GetFullPath(tab.RelativePath!)))
+            {
+                continue;
+            }
+
+            var lastWrite = GetLastWriteTimeUtc(tab.RelativePath!);
+            if (lastWrite <= tab.LastSyncedWriteTimeUtc.AddMilliseconds(200))
+            {
+                continue;
+            }
+
+            var diskContent = await _vaultService.ReadNoteAsync(tab.RelativePath!);
+            if (string.Equals(diskContent, tab.Content, StringComparison.Ordinal))
+            {
+                tab.LastSyncedWriteTimeUtc = lastWrite;
+                _externalConflictTabs.Remove(tab.RelativePath!);
+                continue;
+            }
+
+            if (!tab.IsDirty)
+            {
+                tab.Content = diskContent;
+                tab.LastSyncedWriteTimeUtc = lastWrite;
+                var meta = _parserService.Parse(diskContent, tab.Title);
+                tab.WordCount = meta.WordCount;
+                tab.LineCount = meta.LineCount;
+                _externalConflictTabs.Remove(tab.RelativePath!);
+
+                if (tab == ActiveTab)
+                {
+                    ActiveNoteContentLoaded?.Invoke(this, tab);
+                    UpdateStatusBar(tab);
+                }
+
+                if (tab == SecondaryTab)
+                {
+                    SecondaryNoteContentLoaded?.Invoke(this, tab);
+                }
+            }
+            else if (_externalConflictTabs.Add(tab.RelativePath!))
+            {
+                ExternalContentConflictDetected?.Invoke(this, new ExternalContentConflictEventArgs(tab, diskContent));
+            }
+        }
+    }
+
+    private DateTime GetLastWriteTimeUtc(string relativePath)
+    {
+        try
+        {
+            var fullPath = _vaultService.GetFullPath(relativePath);
+            return File.Exists(fullPath) ? File.GetLastWriteTimeUtc(fullPath) : DateTime.MinValue;
+        }
+        catch
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    public void ReloadTabFromDisk(WorkspaceTabViewModel tab, string diskContent)
+    {
+        tab.Content = diskContent;
+        tab.IsDirty = false;
+        if (tab.RelativePath is not null)
+        {
+            _externalConflictTabs.Remove(tab.RelativePath);
+            tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath);
+        }
+
+        var meta = _parserService.Parse(diskContent, tab.Title);
+        tab.WordCount = meta.WordCount;
+        tab.LineCount = meta.LineCount;
+
+        if (tab == ActiveTab)
+        {
+            ActiveNoteContentLoaded?.Invoke(this, tab);
+            UpdateStatusBar(tab);
+        }
+
+        if (tab == SecondaryTab)
+        {
+            SecondaryNoteContentLoaded?.Invoke(this, tab);
+        }
+    }
+
+    public void KeepLocalTabContent(WorkspaceTabViewModel tab)
+    {
+        if (tab.RelativePath is not null)
+        {
+            _externalConflictTabs.Remove(tab.RelativePath);
+        }
+    }
+
+    public void UpdateCursorStatus(EditorCursorStats? stats)
+    {
+        if (stats is null || ActiveTab is not { Kind: TabKind.Note })
+        {
+            StatusCursorText = string.Empty;
+            return;
+        }
+
+        var cursor = ResourceHelper.Format("Status_CursorFormat", stats.Value.Line, stats.Value.Column);
+        StatusCursorText = stats.Value.SelectedCharacters > 0
+            ? cursor + " · " + ResourceHelper.Format("Status_SelectedFormat", stats.Value.SelectedCharacters)
+            : cursor;
+    }
+
+    public void SaveSessionState()
+    {
+        var s = _settingsService.Current;
+        s.SessionVaultPath = HasOpenVault ? CurrentVaultPath : null;
+        s.OpenNotePaths = Tabs
+            .Where(t => t.Kind == TabKind.Note && !string.IsNullOrWhiteSpace(t.RelativePath))
+            .Select(t => t.RelativePath!)
+            .ToList();
+        s.ActiveNotePath = ActiveTab is { Kind: TabKind.Note } active ? active.RelativePath : null;
+        s.SecondaryNotePath = SecondaryTab is { Kind: TabKind.Note } secondary ? secondary.RelativePath : null;
+        s.IsSplitViewOpen = IsSplitViewOpen;
+    }
+
+    private async Task<bool> RestoreSessionAsync()
+    {
+        var s = _settingsService.Current;
+        if (string.IsNullOrWhiteSpace(s.SessionVaultPath) ||
+            !string.Equals(s.SessionVaultPath, CurrentVaultPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var paths = s.OpenNotePaths
+            .Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(_vaultService.GetFullPath(p)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (paths.Count == 0)
+        {
+            return false;
+        }
+
+        _suppressHistory = true;
+        try
+        {
+            foreach (var path in paths)
+            {
+                TouchRecentNote(path);
+                await OpenNoteTabAsync(path, activate: false, recordHistory: false);
+            }
+        }
+        finally
+        {
+            _suppressHistory = false;
+        }
+
+        var active = Tabs.FirstOrDefault(t =>
+            t.Kind == TabKind.Note &&
+            !string.IsNullOrWhiteSpace(s.ActiveNotePath) &&
+            string.Equals(t.RelativePath, s.ActiveNotePath, StringComparison.OrdinalIgnoreCase));
+        ActiveTab = active ?? Tabs.FirstOrDefault(t => t.Kind == TabKind.Note);
+        if (ActiveTab is { RelativePath: not null } restoredActive)
+        {
+            TouchRecentNote(restoredActive.RelativePath);
+        }
+
+        if (s.IsSplitViewOpen &&
+            !string.IsNullOrWhiteSpace(s.SecondaryNotePath) &&
+            File.Exists(_vaultService.GetFullPath(s.SecondaryNotePath)))
+        {
+            await OpenInSplitViewAsync(s.SecondaryNotePath);
+        }
+
+        return true;
+    }
+
+    public void RememberClosedTab(WorkspaceTabViewModel tab)
+    {
+        if (tab.Kind != TabKind.Note || string.IsNullOrWhiteSpace(tab.RelativePath))
+        {
+            return;
+        }
+
+        _closedTabs.RemoveAll(p => string.Equals(p, tab.RelativePath, StringComparison.OrdinalIgnoreCase));
+        _closedTabs.Add(tab.RelativePath);
+        if (_closedTabs.Count > 20)
+        {
+            _closedTabs.RemoveAt(0);
+        }
+    }
+
+    public async Task<bool> ReopenLastClosedTabAsync()
+    {
+        while (_closedTabs.Count > 0)
+        {
+            var path = _closedTabs[^1];
+            _closedTabs.RemoveAt(_closedTabs.Count - 1);
+            if (File.Exists(_vaultService.GetFullPath(path)))
+            {
+                await OpenNoteTabAsync(path);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public async Task DeleteItemsAsync(IReadOnlyList<string> relativePaths)
+    {
+        if (!HasOpenVault || relativePaths.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var relativePath in relativePaths)
+        {
+            _vaultService.DeleteItem(relativePath);
+
+            var affected = Tabs.Where(t =>
+                t.Kind == TabKind.Note &&
+                t.RelativePath is not null &&
+                (string.Equals(t.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase) ||
+                 t.RelativePath.StartsWith(relativePath + "/", StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+
+            foreach (var tab in affected)
+            {
+                NotifyTabClosed(tab);
+                Tabs.Remove(tab);
+            }
+
+            _settingsService.UpdateBookmarkPaths(CurrentVaultPath, relativePath, null);
+        }
+
+        if (ActiveTab is not null && !Tabs.Contains(ActiveTab))
+        {
+            ActiveTab = Tabs.LastOrDefault();
+        }
+
+        if (SecondaryTab is not null && !Tabs.Contains(SecondaryTab))
+        {
+            SecondaryTab = null;
+        }
+
+        await _settingsService.SaveAsync();
+        RefreshBookmarks();
+        await RefreshVaultAsync();
+    }
+
+    public async Task OpenNoteTabAsync(string relativePath, int? targetLine = null, bool activate = true, bool recordHistory = true)
     {
         if (!HasOpenVault || string.IsNullOrWhiteSpace(relativePath))
         {
             return;
+        }
+
+        if (activate)
+        {
+            TouchRecentNote(relativePath);
+        }
+
+        if (recordHistory && !_suppressHistory &&
+            ActiveTab is { Kind: TabKind.Note, RelativePath: not null } current &&
+            !string.Equals(current.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase))
+        {
+            _navigationBack.Add((current.RelativePath, null));
+            _navigationForward.Clear();
+            NotifyHistoryStateChanged();
         }
 
         var existing = Tabs.FirstOrDefault(t =>
@@ -312,7 +713,11 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (existing is not null)
         {
-            ActiveTab = existing;
+            if (activate)
+            {
+                ActiveTab = existing;
+            }
+
             if (targetLine.HasValue)
             {
                 ScrollToLineRequested?.Invoke(this, targetLine.Value);
@@ -334,14 +739,94 @@ public sealed partial class MainViewModel : ObservableObject
             ViewMode = _settingsService.Current.DefaultEditorMode,
             WordCount = meta.WordCount,
             LineCount = meta.LineCount,
+            LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(relativePath),
         };
 
         Tabs.Add(tab);
-        ActiveTab = tab;
+        if (activate)
+        {
+            ActiveTab = tab;
+        }
 
-        if (targetLine.HasValue)
+        if (targetLine.HasValue && activate)
         {
             ScrollToLineRequested?.Invoke(this, targetLine.Value);
+        }
+    }
+
+    public async Task NavigateBackAsync()
+    {
+        if (_navigationBack.Count == 0)
+        {
+            return;
+        }
+
+        var current = ActiveTab is { Kind: TabKind.Note, RelativePath: not null } active
+            ? (active.RelativePath, (int?)null)
+            : ((string, int?)?)null;
+        var target = _navigationBack[^1];
+        _navigationBack.RemoveAt(_navigationBack.Count - 1);
+        if (current is not null)
+        {
+            _navigationForward.Add(current.Value);
+        }
+
+        _suppressHistory = true;
+        try
+        {
+            await OpenNoteTabAsync(target.RelativePath, target.Line, recordHistory: false);
+        }
+        finally
+        {
+            _suppressHistory = false;
+        }
+
+        NotifyHistoryStateChanged();
+    }
+
+    public async Task NavigateForwardAsync()
+    {
+        if (_navigationForward.Count == 0)
+        {
+            return;
+        }
+
+        var current = ActiveTab is { Kind: TabKind.Note, RelativePath: not null } active
+            ? (active.RelativePath, (int?)null)
+            : ((string, int?)?)null;
+        var target = _navigationForward[^1];
+        _navigationForward.RemoveAt(_navigationForward.Count - 1);
+        if (current is not null)
+        {
+            _navigationBack.Add(current.Value);
+        }
+
+        _suppressHistory = true;
+        try
+        {
+            await OpenNoteTabAsync(target.RelativePath, target.Line, recordHistory: false);
+        }
+        finally
+        {
+            _suppressHistory = false;
+        }
+
+        NotifyHistoryStateChanged();
+    }
+
+    private void NotifyHistoryStateChanged()
+    {
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(CanGoForward));
+    }
+
+    private void TouchRecentNote(string relativePath)
+    {
+        _recentNotes.RemoveAll(p => string.Equals(p, relativePath, StringComparison.OrdinalIgnoreCase));
+        _recentNotes.Insert(0, relativePath);
+        if (_recentNotes.Count > 30)
+        {
+            _recentNotes.RemoveAt(_recentNotes.Count - 1);
         }
     }
 
@@ -374,6 +859,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void OpenOrFocusGlobalGraphTab()
     {
+        if (_globalGraphDirty)
+        {
+            _ = RefreshGlobalGraphTabAsync();
+        }
+
         var existing = Tabs.FirstOrDefault(t => t.Kind == TabKind.GlobalGraph);
         if (existing is not null)
         {
@@ -442,10 +932,79 @@ public sealed partial class MainViewModel : ObservableObject
         CancelAutoSave(tab);
         await _vaultService.SaveNoteAsync(tab.RelativePath, tab.Content);
         tab.IsDirty = false;
+        tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath);
         UpdateStatusBar(tab);
 
         await _indexService.IndexSingleNoteAsync(tab.RelativePath, tab.Content);
-        await RefreshIndexDerivedDataAsync();
+
+        // Only refresh data that depends on the saved note. The global graph is
+        // rebuilt lazily when the graph tab is next shown, avoiding a full
+        // graph rebuild on every autosave.
+        await RefreshSummaryForNoteAsync(tab);
+        if (ActiveTab == tab)
+        {
+            // Keep autosave cheap: skip the full-text unlinked-mention scan and
+            // the local-graph rebuild here. Those are refreshed when the user
+            // opens the corresponding right-side panel or switches notes.
+            await RefreshActiveNoteInspectorsAsync(
+                tab,
+                includeUnlinkedMentions: false,
+                includeLocalGraph: false);
+        }
+
+        _globalGraphDirty = true;
+        NotifyAutocompleteIfChanged();
+    }
+
+    private async Task RefreshSummaryForNoteAsync(WorkspaceTabViewModel tab)
+    {
+        if (string.IsNullOrEmpty(tab.RelativePath))
+        {
+            return;
+        }
+
+        var summary = await _indexService.GetNoteSummaryAsync(tab.RelativePath);
+        if (summary is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < AllNotes.Count; i++)
+        {
+            if (string.Equals(AllNotes[i].RelativePath, summary.RelativePath, StringComparison.OrdinalIgnoreCase))
+            {
+                AllNotes[i] = summary;
+                return;
+            }
+        }
+
+        AllNotes.Add(summary);
+    }
+
+    private void NotifyAutocompleteIfChanged()
+    {
+        var builder = new StringBuilder();
+        foreach (var note in AllNotes)
+        {
+            builder.Append(note.RelativePath).Append('\u001f')
+                .Append(note.NoteName).Append('\u001f')
+                .AppendJoin('\u001e', note.Aliases)
+                .Append('\u001d');
+        }
+
+        foreach (var tag in GetAllTagStrings())
+        {
+            builder.Append(tag).Append('\u001d');
+        }
+
+        var signature = builder.ToString();
+        if (string.Equals(signature, _autocompleteSignature, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _autocompleteSignature = signature;
+        AutocompleteDataUpdated?.Invoke(this, EventArgs.Empty);
     }
 
     public void NotifyTabClosed(WorkspaceTabViewModel tab)
@@ -508,7 +1067,14 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task RenameItemAsync(string oldRelativePath, string newName)
     {
-        var newRelativePath = await _vaultService.RenameItemAsync(oldRelativePath, newName);
+        List<string>? referencingPaths = null;
+        if (File.Exists(_vaultService.GetFullPath(oldRelativePath)))
+        {
+            referencingPaths = await _indexService.GetNotesReferencingNameAsync(
+                Path.GetFileNameWithoutExtension(oldRelativePath));
+        }
+
+        var newRelativePath = await _vaultService.RenameItemAsync(oldRelativePath, newName, referencingPaths);
 
         foreach (var tab in Tabs.Where(t => t.Kind == TabKind.Note && t.RelativePath is not null))
         {
@@ -539,6 +1105,8 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }
             }
+
+            tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath!);
         }
 
         _settingsService.UpdateBookmarkPaths(CurrentVaultPath, oldRelativePath, newRelativePath);
@@ -567,12 +1135,52 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 tab.RelativePath = newRelativePath + tab.RelativePath[sourceRelativePath.Length..];
             }
+
+            tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath!);
         }
 
         _settingsService.UpdateBookmarkPaths(CurrentVaultPath, sourceRelativePath, newRelativePath);
         await _settingsService.SaveAsync();
         RefreshBookmarks();
 
+        await RefreshVaultAsync();
+    }
+
+    public async Task MoveItemsAsync(IReadOnlyList<string> sourceRelativePaths, string? targetFolderRelativePath)
+    {
+        if (!HasOpenVault || sourceRelativePaths.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var sourceRelativePath in sourceRelativePaths)
+        {
+            var newRelativePath = _vaultService.MoveItem(sourceRelativePath, targetFolderRelativePath);
+            if (string.Equals(sourceRelativePath, newRelativePath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            foreach (var tab in Tabs.Where(t => t.Kind == TabKind.Note && t.RelativePath is not null))
+            {
+                if (string.Equals(tab.RelativePath, sourceRelativePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    tab.RelativePath = newRelativePath;
+                    tab.Title = Path.GetFileNameWithoutExtension(newRelativePath);
+                }
+                else if (tab.RelativePath!.StartsWith(sourceRelativePath + "/", StringComparison.OrdinalIgnoreCase))
+                {
+                    tab.RelativePath = newRelativePath + tab.RelativePath[sourceRelativePath.Length..];
+                }
+
+                tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath!);
+            }
+
+            _settingsService.UpdateBookmarkPaths(CurrentVaultPath, sourceRelativePath, newRelativePath);
+        }
+
+        await _settingsService.SaveAsync();
+        RefreshBookmarks();
         await RefreshVaultAsync();
     }
 
@@ -638,6 +1246,7 @@ public sealed partial class MainViewModel : ObservableObject
                 {
                     openTab.Content = updated;
                     openTab.IsDirty = false;
+                    openTab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(mention.SourceRelativePath);
                 }
 
                 await RefreshIndexDerivedDataAsync();
@@ -660,13 +1269,23 @@ public sealed partial class MainViewModel : ObservableObject
                 SearchQuery,
                 SearchUseRegex,
                 SearchCaseSensitive,
-                string.IsNullOrWhiteSpace(SearchTagFilter) ? null : SearchTagFilter);
+                string.IsNullOrWhiteSpace(SearchTagFilter) ? null : SearchTagFilter,
+                string.IsNullOrWhiteSpace(SearchFolderFilter) ? null : SearchFolderFilter);
 
             SearchResults.Clear();
             foreach (var r in results)
             {
                 SearchResults.Add(r);
             }
+
+            var totalMatches = results.Sum(r =>
+            {
+                var count = r.Matches.Count(m => m.HasMatch);
+                return count > 0 ? count : 1;
+            });
+            SearchResultSummary = results.Count == 0
+                ? ResourceHelper.GetString("Search_NoResults", "找不到符合的筆記內容")
+                : ResourceHelper.Format("Search_ResultSummary", results.Count, totalMatches);
         }
         catch (Exception ex)
         {
@@ -712,6 +1331,30 @@ public sealed partial class MainViewModel : ObservableObject
         CollectTags(TagTree, list);
         return list;
     }
+
+    public void ApplyFileFilter()
+    {
+        foreach (var node in FileTree)
+        {
+            node.ApplyFilter(FileFilterText);
+        }
+    }
+
+    public FileTreeNodeViewModel? FindTreeNode(string relativePath)
+    {
+        foreach (var node in FileTree)
+        {
+            var found = node.FindByRelativePath(relativePath);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    public IReadOnlyList<string> GetAllFolderStrings() => _vaultService.GetAllFolderRelativePaths();
 
     public bool IsBookmarked(string? relativePath) =>
         _settingsService.IsBookmarked(CurrentVaultPath, relativePath);
@@ -806,6 +1449,7 @@ public sealed partial class MainViewModel : ObservableObject
                 ViewMode = _settingsService.Current.DefaultEditorMode,
                 WordCount = meta.WordCount,
                 LineCount = meta.LineCount,
+                LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(relativePath),
             };
             Tabs.Add(existing);
         }
@@ -829,7 +1473,8 @@ public sealed partial class MainViewModel : ObservableObject
             SearchQuery,
             SearchUseRegex,
             SearchCaseSensitive,
-            string.IsNullOrWhiteSpace(SearchTagFilter) ? null : SearchTagFilter);
+            string.IsNullOrWhiteSpace(SearchTagFilter) ? null : SearchTagFilter,
+            string.IsNullOrWhiteSpace(SearchFolderFilter) ? null : SearchFolderFilter);
     }
 
     public async Task<BatchReplaceResult> ExecuteBatchReplaceAsync()
@@ -844,7 +1489,8 @@ public sealed partial class MainViewModel : ObservableObject
             ReplaceQuery,
             SearchUseRegex,
             SearchCaseSensitive,
-            string.IsNullOrWhiteSpace(SearchTagFilter) ? null : SearchTagFilter);
+            string.IsNullOrWhiteSpace(SearchTagFilter) ? null : SearchTagFilter,
+            string.IsNullOrWhiteSpace(SearchFolderFilter) ? null : SearchFolderFilter);
 
         if (result.ModifiedFileCount > 0)
         {
@@ -854,6 +1500,7 @@ public sealed partial class MainViewModel : ObservableObject
                 {
                     tab.Content = updatedContent;
                     tab.IsDirty = false;
+                    tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath!);
                     var meta = _parserService.Parse(updatedContent, tab.Title);
                     tab.WordCount = meta.WordCount;
                     tab.LineCount = meta.LineCount;
@@ -900,6 +1547,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OnActiveTabChanged(WorkspaceTabViewModel? value)
     {
+        StatusCursorText = string.Empty;
         if (value is { Kind: TabKind.Note })
         {
             UpdateStatusBar(value);
@@ -917,9 +1565,13 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private async Task RefreshActiveNoteInspectorsAsync(WorkspaceTabViewModel tab)
+    public async Task RefreshActiveNoteInspectorsAsync(
+        WorkspaceTabViewModel? tab = null,
+        bool includeUnlinkedMentions = true,
+        bool includeLocalGraph = true)
     {
-        if (tab.Kind != TabKind.Note || string.IsNullOrEmpty(tab.RelativePath))
+        tab ??= ActiveTab;
+        if (tab is null || tab.Kind != TabKind.Note || string.IsNullOrEmpty(tab.RelativePath))
         {
             return;
         }
@@ -927,9 +1579,15 @@ public sealed partial class MainViewModel : ObservableObject
         var parsed = _parserService.Parse(tab.Content, tab.Title);
         UpdateOutlineFromParsed(parsed);
 
-        var allBacklinks = await _indexService.GetBacklinksAsync(tab.RelativePath, includeUnlinkedMentions: true);
+        var allBacklinks = await _indexService.GetBacklinksAsync(
+            tab.RelativePath,
+            includeUnlinkedMentions: includeUnlinkedMentions);
         Backlinks.Clear();
-        UnlinkedMentions.Clear();
+        if (includeUnlinkedMentions)
+        {
+            UnlinkedMentions.Clear();
+        }
+
         foreach (var b in allBacklinks)
         {
             if (b.IsUnlinkedMention)
@@ -949,10 +1607,13 @@ public sealed partial class MainViewModel : ObservableObject
             OutgoingLinks.Add(link);
         }
 
-        LocalGraphData = await _indexService.GetLocalGraphAsync(
-            tab.RelativePath,
-            _settingsService.Current.LocalGraphDepth);
-        GraphDataUpdated?.Invoke(this, EventArgs.Empty);
+        if (includeLocalGraph)
+        {
+            LocalGraphData = await _indexService.GetLocalGraphAsync(
+                tab.RelativePath,
+                _settingsService.Current.LocalGraphDepth);
+            GraphDataUpdated?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void UpdateOutlineFromParsed(ParsedNoteMetadata parsed)
