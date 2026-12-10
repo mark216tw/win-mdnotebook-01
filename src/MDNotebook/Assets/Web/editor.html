@@ -11,6 +11,16 @@
   <div id="app-root">
     <div id="editor-host"></div>
     <article id="reading-view" style="display:none;"></article>
+    <div id="selection-toolbar" class="selection-toolbar" role="toolbar" aria-label="快速格式工具列">
+      <button type="button" data-action="bold" title="粗體 (Ctrl+B)"><strong>B</strong></button>
+      <button type="button" data-action="italic" title="斜體 (Ctrl+I)"><em>I</em></button>
+      <button type="button" data-action="strikethrough" title="刪除線 (Ctrl+Shift+X)"><s>S</s></button>
+      <button type="button" data-action="highlight" title="螢光標記 (Ctrl+Shift+H)"><span class="st-hl">H</span></button>
+      <button type="button" data-action="code" title="行內程式碼"><code>&lt;/&gt;</code></button>
+      <span class="st-sep"></span>
+      <button type="button" data-action="wikilink" title="雙向連結 (Ctrl+K)">[[ ]]</button>
+      <button type="button" data-action="link" title="超連結">🔗</button>
+    </div>
   </div>
   <script type="module" src="editor.bundle.js"></script>
 </body>

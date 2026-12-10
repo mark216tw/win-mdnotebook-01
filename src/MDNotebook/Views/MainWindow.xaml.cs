@@ -38,6 +38,8 @@ public sealed partial class MainWindow : Window
     private double _resizeStartWidth;
     private bool _paletteIsNotesMode;
     private bool _isSyncingFilters;
+    private bool _isFileTreeMultiSelect;
+    private int _treeRevealVersion;
     private List<PaletteItemViewModel> _paletteItems = [];
     private const double MinSidePaneWidth = 180;
     private const double MaxSidePaneWidth = 560;
@@ -65,7 +67,29 @@ public sealed partial class MainWindow : Window
         _themeService.AttachRoot(RootGrid, _appWindow);
 
         BindCollectionsAndEvents();
+        RegisterOemKeyboardAccelerators();
         RootGrid.Loaded += OnRootLoaded;
+    }
+
+    private void RegisterOemKeyboardAccelerators()
+    {
+        const VirtualKey oemBackslash = (VirtualKey)220; // VK_OEM_5 ('\')
+
+        var toggleLeft = new KeyboardAccelerator
+        {
+            Key = oemBackslash,
+            Modifiers = VirtualKeyModifiers.Control,
+        };
+        toggleLeft.Invoked += OnToggleLeftPaneShortcut;
+        RootGrid.KeyboardAccelerators.Add(toggleLeft);
+
+        var toggleRight = new KeyboardAccelerator
+        {
+            Key = oemBackslash,
+            Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift,
+        };
+        toggleRight.Invoked += OnToggleRightPaneShortcut;
+        RootGrid.KeyboardAccelerators.Add(toggleRight);
     }
 
     public void BringToFront()
@@ -170,6 +194,9 @@ public sealed partial class MainWindow : Window
         EditorView.ExportHtmlRequested += async (_, _) => await ExportTabToHtmlAsync(EditorView, _viewModel.ActiveTab);
         EditorView.PrintRequested += async (_, _) => await EditorView.PrintAsync();
         EditorView.CursorStatsChanged += (_, stats) => _viewModel.UpdateCursorStatus(stats);
+        EditorView.FolderSegmentClicked += async (_, folderPath) => await NavigateToFolderInTreeAsync(folderPath);
+        EditorView.RevealInExplorerRequested += (_, _) => RevealPathInExplorer(_viewModel.ActiveTab?.RelativePath);
+        EditorView.CopyPathRequested += (_, _) => CopyNotePath(_viewModel.ActiveTab?.RelativePath, fullPath: true);
         _viewModel.ExternalContentConflictDetected += OnExternalContentConflictDetected;
 
         SecondaryEditorView.ContentChanged += (_, content) =>
@@ -207,6 +234,9 @@ public sealed partial class MainWindow : Window
         SecondaryEditorView.ExportPdfRequested += async (_, _) => await ExportTabToPdfAsync(SecondaryEditorView, _viewModel.SecondaryTab);
         SecondaryEditorView.ExportHtmlRequested += async (_, _) => await ExportTabToHtmlAsync(SecondaryEditorView, _viewModel.SecondaryTab);
         SecondaryEditorView.PrintRequested += async (_, _) => await SecondaryEditorView.PrintAsync();
+        SecondaryEditorView.FolderSegmentClicked += async (_, folderPath) => await NavigateToFolderInTreeAsync(folderPath);
+        SecondaryEditorView.RevealInExplorerRequested += (_, _) => RevealPathInExplorer(_viewModel.SecondaryTab?.RelativePath);
+        SecondaryEditorView.CopyPathRequested += (_, _) => CopyNotePath(_viewModel.SecondaryTab?.RelativePath, fullPath: true);
 
         GlobalGraphView.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
         LocalGraphView.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
@@ -234,6 +264,11 @@ public sealed partial class MainWindow : Window
                 RefreshProgressRing.IsActive = _viewModel.IsRefreshing;
                 RefreshProgressRing.Visibility = _viewModel.IsRefreshing ? Visibility.Visible : Visibility.Collapsed;
                 StatusRefreshText.Visibility = _viewModel.IsRefreshing ? Visibility.Visible : Visibility.Collapsed;
+                if (!_viewModel.IsRefreshing)
+                {
+                    SyncVaultTreeSelectionToActiveTab();
+                }
+
                 break;
 
             case nameof(MainViewModel.CanGoBack):
@@ -341,6 +376,7 @@ public sealed partial class MainWindow : Window
 
                 item.PointerPressed += OnTabItemPointerPressed;
                 item.RightTapped += OnTabItemRightTapped;
+                UpdateTabItemToolTip(item, tabVm);
 
                 PropertyChangedEventHandler handler = (s, args) =>
                 {
@@ -355,6 +391,20 @@ public sealed partial class MainWindow : Window
                         if (ReferenceEquals(vm, _viewModel.SecondaryTab))
                         {
                             SecondaryTabTitleText.Text = vm.DisplayHeader;
+                        }
+                    }
+                    else if (args.PropertyName == nameof(WorkspaceTabViewModel.RelativePath))
+                    {
+                        UpdateTabItemToolTip(item, vm);
+                        if (ReferenceEquals(vm, _viewModel.ActiveTab))
+                        {
+                            SyncEditorFilePath(EditorView, vm.RelativePath);
+                            SyncActiveFilePathStatus();
+                        }
+                        if (ReferenceEquals(vm, _viewModel.SecondaryTab))
+                        {
+                            SyncEditorFilePath(SecondaryEditorView, vm.RelativePath);
+                            ToolTipService.SetToolTip(SecondaryTabTitleText, GetTabToolTip(vm));
                         }
                     }
                     else if (args.PropertyName == nameof(WorkspaceTabViewModel.IsPinned))
@@ -427,8 +477,15 @@ public sealed partial class MainWindow : Window
 
         if (active is { Kind: TabKind.Note, RelativePath: not null })
         {
-            _ = RevealActiveNoteInTreeAsync(active.RelativePath);
+            SyncEditorFilePath(EditorView, active.RelativePath);
         }
+        else
+        {
+            EditorView.SetFilePath(null, null, null);
+        }
+
+        SyncVaultTreeSelectionToActiveTab();
+        SyncActiveFilePathStatus();
     }
 
     private void OnActiveNoteContentLoaded(object? sender, WorkspaceTabViewModel tab)
@@ -436,6 +493,8 @@ public sealed partial class MainWindow : Window
         EditorView.SetVaultPath(_viewModel.CurrentVaultPath);
         EditorView.LoadDocument(tab.Content, tab.ViewMode, tab.RelativePath);
         EditorView.UpdateAutocomplete(_viewModel.AllNotes, _viewModel.GetAllTagStrings());
+        SyncEditorFilePath(EditorView, tab.RelativePath);
+        SyncActiveFilePathStatus();
         SyncBookmarkIcons();
     }
 
@@ -445,6 +504,8 @@ public sealed partial class MainWindow : Window
         SecondaryEditorView.LoadDocument(tab.Content, tab.ViewMode, tab.RelativePath);
         SecondaryEditorView.UpdateAutocomplete(_viewModel.AllNotes, _viewModel.GetAllTagStrings());
         SecondaryTabTitleText.Text = tab.DisplayHeader;
+        ToolTipService.SetToolTip(SecondaryTabTitleText, GetTabToolTip(tab));
+        SyncEditorFilePath(SecondaryEditorView, tab.RelativePath);
         SyncSplitViewVisuals();
         SyncBookmarkIcons();
     }
@@ -466,6 +527,120 @@ public sealed partial class MainWindow : Window
     {
         EditorView.SetBookmarked(_viewModel.IsBookmarked(_viewModel.ActiveTab?.RelativePath));
         SecondaryEditorView.SetBookmarked(_viewModel.IsBookmarked(_viewModel.SecondaryTab?.RelativePath));
+    }
+
+    private void SyncEditorFilePath(MarkdownEditorView editor, string? relativePath)
+    {
+        var fullPath = TryGetFullPath(relativePath);
+        editor.SetFilePath(_viewModel.CurrentVaultName, relativePath, fullPath);
+    }
+
+    private void UpdateTabItemToolTip(TabViewItem item, WorkspaceTabViewModel tab)
+    {
+        var tip = GetTabToolTip(tab);
+        ToolTipService.SetToolTip(item, tip);
+    }
+
+    private string? GetTabToolTip(WorkspaceTabViewModel tab)
+    {
+        if (tab.Kind != TabKind.Note || string.IsNullOrEmpty(tab.RelativePath))
+        {
+            return null;
+        }
+
+        var fullPath = TryGetFullPath(tab.RelativePath);
+        return string.IsNullOrEmpty(fullPath)
+            ? tab.RelativePath
+            : $"{tab.RelativePath}\n{fullPath}";
+    }
+
+    private string? TryGetFullPath(string? relativePath)
+    {
+        if (string.IsNullOrEmpty(relativePath) || !_viewModel.HasOpenVault)
+        {
+            return null;
+        }
+
+        try
+        {
+            return _viewModel.VaultService.GetFullPath(relativePath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void RevealPathInExplorer(string? relativePath)
+    {
+        var fullPath = TryGetFullPath(relativePath);
+        if (string.IsNullOrEmpty(fullPath))
+        {
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{fullPath}\"") { UseShellExecute = true });
+    }
+
+    private void CopyNotePath(string? relativePath, bool fullPath)
+    {
+        if (string.IsNullOrEmpty(relativePath))
+        {
+            return;
+        }
+
+        var text = fullPath ? (TryGetFullPath(relativePath) ?? relativePath) : relativePath;
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
+    }
+
+    private async Task NavigateToFolderInTreeAsync(string? relativePath)
+    {
+        _viewModel.IsLeftPaneOpen = true;
+        _viewModel.ActiveLeftPanel = LeftPanelKind.Files;
+        SyncPaneVisibility();
+
+        if (!string.IsNullOrEmpty(relativePath))
+        {
+            await RevealActiveNoteInTreeAsync(relativePath);
+        }
+    }
+
+    private void SyncActiveFilePathStatus()
+    {
+        if (_viewModel.ActiveTab is { Kind: TabKind.Note, RelativePath: not null } tab)
+        {
+            var fullPath = TryGetFullPath(tab.RelativePath);
+            StatusFilePathText.Text = tab.RelativePath;
+            var clickHint = ResourceHelper.GetString("Status_ClickToCopyPath", "點擊複製完整路徑");
+            ToolTipService.SetToolTip(
+                StatusFilePathButton,
+                string.IsNullOrEmpty(fullPath) ? clickHint : $"{fullPath}\n{clickHint}");
+            StatusFilePathButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            StatusFilePathText.Text = string.Empty;
+            StatusFilePathButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void OnStatusFilePathClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.ActiveTab is not { Kind: TabKind.Note, RelativePath: not null } tab)
+        {
+            return;
+        }
+
+        CopyNotePath(tab.RelativePath, fullPath: true);
+        var originalText = tab.RelativePath;
+        StatusFilePathText.Text = ResourceHelper.GetString("Status_PathCopied", "已複製路徑");
+        await Task.Delay(1500);
+        if (_viewModel.ActiveTab?.RelativePath == originalText)
+        {
+            StatusFilePathText.Text = originalText;
+        }
     }
 
     private void SyncThemeToWebViews()
@@ -510,6 +685,8 @@ public sealed partial class MainWindow : Window
         StatusVaultText.Text = _viewModel.HasOpenVault
             ? $"知識庫：{_viewModel.CurrentVaultName}"
             : ResourceHelper.GetString("Status_NoVault", "尚未開啟知識庫");
+        ToolTipService.SetToolTip(StatusVaultText, _viewModel.HasOpenVault ? _viewModel.CurrentVaultPath : null);
+        SyncActiveFilePathStatus();
     }
 
     private void SyncPaneVisibility()
@@ -543,6 +720,27 @@ public sealed partial class MainWindow : Window
         {
             LocalGraphView.EnsureInitialized();
         }
+
+        SyncPanelButtonHighlights();
+    }
+
+    private void SyncPanelButtonHighlights()
+    {
+        var ribbonNormal = Application.Current.Resources["RibbonIconButtonStyle"] as Style;
+        var ribbonActive = Application.Current.Resources["ActiveRibbonIconButtonStyle"] as Style;
+        var toolbarNormal = Application.Current.Resources["ToolbarIconButtonStyle"] as Style;
+        var toolbarActive = Application.Current.Resources["ActiveToolbarIconButtonStyle"] as Style;
+
+        RibbonFilesButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Files ? ribbonActive : ribbonNormal;
+        RibbonSearchButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Search ? ribbonActive : ribbonNormal;
+        RibbonTagsButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Tags ? ribbonActive : ribbonNormal;
+        RibbonBookmarksButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Bookmarks ? ribbonActive : ribbonNormal;
+
+        RightOutlineButton.Style = _viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.Outline ? toolbarActive : toolbarNormal;
+        RightBacklinksButton.Style = _viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.Backlinks ? toolbarActive : toolbarNormal;
+        RightOutgoingButton.Style = _viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.OutgoingLinks ? toolbarActive : toolbarNormal;
+        RightLocalGraphButton.Style = _viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.LocalGraph ? toolbarActive : toolbarNormal;
+        FileTreeMultiSelectButton.Style = _isFileTreeMultiSelect ? toolbarActive : toolbarNormal;
     }
 
     private async void RefreshInspectorsForPanelAsync(RightPanelKind panel)
@@ -874,68 +1072,98 @@ public sealed partial class MainWindow : Window
         _viewModel.ApplyFileFilter();
     }
 
-    private async Task RevealActiveNoteInTreeAsync(string relativePath)
+    private void OnToggleFileTreeMultiSelectClick(object sender, RoutedEventArgs e)
     {
-        if (_viewModel.FindTreeNode(relativePath) is null)
+        _isFileTreeMultiSelect = !_isFileTreeMultiSelect;
+        if (_isFileTreeMultiSelect)
+        {
+            _treeRevealVersion++;
+            VaultTreeView.SelectedItem = null;
+            VaultTreeView.SelectionMode = TreeViewSelectionMode.Multiple;
+            VaultTreeView.SelectedItems.Clear();
+        }
+        else
+        {
+            VaultTreeView.SelectedItems.Clear();
+            VaultTreeView.SelectionMode = TreeViewSelectionMode.Single;
+            SyncVaultTreeSelectionToActiveTab();
+        }
+
+        SyncPanelButtonHighlights();
+    }
+
+    private void SyncVaultTreeSelectionToActiveTab()
+    {
+        if (_isFileTreeMultiSelect)
         {
             return;
         }
 
+        if (_viewModel.ActiveTab is { Kind: TabKind.Note, RelativePath: not null } active)
+        {
+            _ = RevealActiveNoteInTreeAsync(active.RelativePath);
+        }
+        else
+        {
+            ClearVaultTreeSelection();
+        }
+    }
+
+    private void ClearVaultTreeSelection()
+    {
+        _treeRevealVersion++;
+        if (!_isFileTreeMultiSelect)
+        {
+            VaultTreeView.SelectedItem = null;
+        }
+    }
+
+    private async Task RevealActiveNoteInTreeAsync(string relativePath)
+    {
+        var version = ++_treeRevealVersion;
+        var nodeVm = _viewModel.FindTreeNode(relativePath);
+        if (nodeVm is null)
+        {
+            if (!_isFileTreeMultiSelect)
+            {
+                VaultTreeView.SelectedItem = null;
+            }
+
+            return;
+        }
+
+        var anyExpanded = false;
         var segments = relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var prefix = string.Empty;
         for (var i = 0; i < segments.Length - 1; i++)
         {
             prefix = prefix.Length == 0 ? segments[i] : prefix + "/" + segments[i];
             var folder = _viewModel.FindTreeNode(prefix);
-            if (folder is not null)
+            if (folder is not null && !folder.IsExpanded)
             {
                 folder.IsExpanded = true;
+                anyExpanded = true;
             }
         }
 
-        await Task.Delay(60);
-        DispatcherQueue.TryEnqueue(() =>
+        if (anyExpanded)
         {
-            var treeNode = FindTreeViewNode(VaultTreeView.RootNodes, relativePath);
-            if (treeNode is null)
+            await Task.Delay(50);
+            if (version != _treeRevealVersion)
             {
                 return;
-            }
-
-            try
-            {
-                VaultTreeView.SelectedNode = treeNode;
-            }
-            catch (InvalidOperationException)
-            {
-                return;
-            }
-
-            if (VaultTreeView.ContainerFromNode(treeNode) is FrameworkElement container)
-            {
-                container.StartBringIntoView();
-            }
-        });
-    }
-
-    private static TreeViewNode? FindTreeViewNode(IEnumerable<TreeViewNode> nodes, string relativePath)
-    {
-        foreach (var node in nodes)
-        {
-            if (node.Content is FileTreeNodeViewModel vm &&
-                string.Equals(vm.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase))
-            {
-                return node;
-            }
-
-            var found = FindTreeViewNode(node.Children, relativePath);
-            if (found is not null)
-            {
-                return found;
             }
         }
 
-        return null;
+        if (!_isFileTreeMultiSelect)
+        {
+            VaultTreeView.SelectedItem = nodeVm;
+        }
+
+        if (VaultTreeView.ContainerFromItem(nodeVm) is FrameworkElement container)
+        {
+            container.StartBringIntoView();
+        }
     }
 
     private async void OnSortNameAscClick(object sender, RoutedEventArgs e) => await _viewModel.SetSortOrderAsync(FileSortOrder.NameAsc);
@@ -945,6 +1173,11 @@ public sealed partial class MainWindow : Window
 
     private async void OnVaultTreeItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
     {
+        if (_isFileTreeMultiSelect)
+        {
+            return;
+        }
+
         if (args.InvokedItem is FileTreeNodeViewModel { IsFolder: false } node)
         {
             await _viewModel.OpenNoteTabAsync(node.RelativePath);
@@ -958,10 +1191,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var selectedNodes = VaultTreeView.SelectedNodes
-            .Select(n => n.Content)
-            .OfType<FileTreeNodeViewModel>()
-            .ToList();
+        var selectedNodes = _isFileTreeMultiSelect
+            ? VaultTreeView.SelectedItems.OfType<FileTreeNodeViewModel>().ToList()
+            : [node];
         if (!selectedNodes.Contains(node))
         {
             selectedNodes = [node];
@@ -1418,6 +1650,24 @@ public sealed partial class MainWindow : Window
             var splitItem = new MenuFlyoutItem { Text = ResourceHelper.GetString("Action_OpenInSplitView", "在分割視窗開啟") };
             splitItem.Click += async (_, _) => await _viewModel.OpenInSplitViewAsync(tab.RelativePath);
             flyout.Items.Add(splitItem);
+
+            flyout.Items.Add(new MenuFlyoutSeparator());
+
+            var revealTreeItem = new MenuFlyoutItem { Text = ResourceHelper.GetString("Action_RevealInTree", "在檔案樹中定位") };
+            revealTreeItem.Click += async (_, _) => await NavigateToFolderInTreeAsync(tab.RelativePath);
+            flyout.Items.Add(revealTreeItem);
+
+            var revealExplorerItem = new MenuFlyoutItem { Text = ResourceHelper.GetString("Action_RevealInExplorer", "在檔案總管中顯示") };
+            revealExplorerItem.Click += (_, _) => RevealPathInExplorer(tab.RelativePath);
+            flyout.Items.Add(revealExplorerItem);
+
+            var copyRelativeItem = new MenuFlyoutItem { Text = ResourceHelper.GetString("Action_CopyRelativePath", "複製相對路徑") };
+            copyRelativeItem.Click += (_, _) => CopyNotePath(tab.RelativePath, fullPath: false);
+            flyout.Items.Add(copyRelativeItem);
+
+            var copyFullItem = new MenuFlyoutItem { Text = ResourceHelper.GetString("Action_CopyFullPath", "複製完整路徑") };
+            copyFullItem.Click += (_, _) => CopyNotePath(tab.RelativePath, fullPath: true);
+            flyout.Items.Add(copyFullItem);
         }
 
         flyout.Items.Add(new MenuFlyoutSeparator());
@@ -1477,15 +1727,25 @@ public sealed partial class MainWindow : Window
         }
 
         var idx = _viewModel.Tabs.IndexOf(tab);
+        if (idx < 0)
+        {
+            return;
+        }
+
+        var nextActive = _viewModel.ActiveTab == tab
+            ? (_viewModel.Tabs.Count > 1
+                ? _viewModel.Tabs[idx > 0 ? idx - 1 : 1]
+                : null)
+            : _viewModel.ActiveTab;
+
         _viewModel.RememberClosedTab(tab);
         _viewModel.NotifyTabClosed(tab);
-        _viewModel.Tabs.Remove(tab);
         if (_viewModel.ActiveTab == tab)
         {
-            _viewModel.ActiveTab = _viewModel.Tabs.Count > 0
-                ? _viewModel.Tabs[Math.Clamp(idx - 1, 0, _viewModel.Tabs.Count - 1)]
-                : null;
+            _viewModel.ActiveTab = nextActive;
         }
+
+        _viewModel.Tabs.Remove(tab);
 
         if (_viewModel.SecondaryTab == tab)
         {
@@ -1871,6 +2131,43 @@ public sealed partial class MainWindow : Window
     {
         args.Handled = true;
         await _viewModel.NavigateForwardAsync();
+    }
+
+    private void OnToggleLeftPaneShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        _viewModel.IsLeftPaneOpen = !_viewModel.IsLeftPaneOpen;
+    }
+
+    private void OnToggleRightPaneShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        _viewModel.IsRightPaneOpen = !_viewModel.IsRightPaneOpen;
+    }
+
+    private void OnToggleZenModeShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
+    {
+        args.Handled = true;
+        var anyOpen = _viewModel.IsLeftPaneOpen || _viewModel.IsRightPaneOpen;
+        _viewModel.IsLeftPaneOpen = !anyOpen;
+        _viewModel.IsRightPaneOpen = !anyOpen;
+    }
+
+    private void OnStatusModeClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.ActiveTab is not { Kind: TabKind.Note } tab)
+        {
+            return;
+        }
+
+        var next = tab.ViewMode switch
+        {
+            EditorViewMode.LivePreview => EditorViewMode.Reading,
+            EditorViewMode.Reading => EditorViewMode.Source,
+            _ => EditorViewMode.LivePreview,
+        };
+        EditorView.SetMode(next);
+        _viewModel.SetActiveTabViewMode(next);
     }
 
     private async void OnExternalContentConflictDetected(object? sender, ExternalContentConflictEventArgs e)

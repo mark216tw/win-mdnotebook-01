@@ -11,6 +11,7 @@ public sealed class AppSettings
     public string EditorFontFamily { get; set; } = "Segoe UI, Microsoft JhengHei UI, sans-serif";
     public int EditorFontSize { get; set; } = 16;
     public double EditorLineHeight { get; set; } = 1.7;
+    public bool ReadableLineLength { get; set; } = true;
     public EditorViewMode DefaultEditorMode { get; set; } = EditorViewMode.LivePreview;
     public string AttachmentsFolder { get; set; } = "attachments";
     public string DailyNotesFolder { get; set; } = "Daily";

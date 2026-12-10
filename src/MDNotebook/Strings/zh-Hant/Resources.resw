@@ -84,6 +84,11 @@
   <data name="Action_Rename" xml:space="preserve"><value>重新命名</value></data>
   <data name="Action_Delete" xml:space="preserve"><value>刪除</value></data>
   <data name="Action_RevealInExplorer" xml:space="preserve"><value>在檔案總管中顯示</value></data>
+  <data name="Action_RevealInTree" xml:space="preserve"><value>在檔案樹中定位</value></data>
+  <data name="Action_CopyRelativePath" xml:space="preserve"><value>複製相對路徑</value></data>
+  <data name="Action_CopyFullPath" xml:space="preserve"><value>複製完整路徑</value></data>
+  <data name="Status_PathCopied" xml:space="preserve"><value>已複製路徑</value></data>
+  <data name="Status_ClickToCopyPath" xml:space="preserve"><value>點擊複製完整路徑</value></data>
   <data name="Action_Save" xml:space="preserve"><value>儲存</value></data>
   <data name="Action_Cancel" xml:space="preserve"><value>取消</value></data>
   <data name="Action_Confirm" xml:space="preserve"><value>確定</value></data>

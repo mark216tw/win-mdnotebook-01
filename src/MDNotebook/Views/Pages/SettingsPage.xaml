@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer Background="{ThemeResource AppSurfaceBackgroundBrush}" Padding="32,24">
-        <StackPanel MaxWidth="760" Spacing="20" HorizontalAlignment="Left" Width="720">
+        <StackPanel MaxWidth="760" Spacing="20" HorizontalAlignment="Stretch">
             <TextBlock x:Uid="S_Title" Text="設定" Style="{StaticResource PageTitleTextStyle}" />
 
             <!-- 外觀與主題 -->
@@ -83,6 +83,41 @@
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="可讀行寬限制" Style="{StaticResource BodyTextStyle}" />
+                            <TextBlock Text="限制最大文字欄寬（780px）並置中排版，寬螢幕長文閱讀更舒適" Style="{StaticResource MutedCaptionTextStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="ReadableLineLengthToggle"
+                            Grid.Column="1"
+                            Toggled="OnReadableLineLengthToggled"
+                            AutomationProperties.Name="可讀行寬限制開關" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="編輯器字型" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <ComboBox
+                            x:Name="FontFamilyCombo"
+                            Grid.Column="1"
+                            Width="220"
+                            SelectionChanged="OnFontFamilyChanged"
+                            AutomationProperties.Name="編輯器字型">
+                            <ComboBoxItem Tag="Segoe UI, Microsoft JhengHei UI, sans-serif" Content="系統無襯線（預設）" />
+                            <ComboBoxItem Tag="Microsoft JhengHei UI, PingFang TC, sans-serif" Content="微軟正黑體" />
+                            <ComboBoxItem Tag="Georgia, PMingLiU, serif" Content="襯線閱讀體" />
+                            <ComboBoxItem Tag="Cascadia Code, Consolas, Microsoft JhengHei UI, monospace" Content="等寬字型 (Cascadia Code)" />
+                        </ComboBox>
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="200" />
                             <ColumnDefinition Width="48" />
                         </Grid.ColumnDefinitions>
@@ -97,6 +132,29 @@
                             AutomationProperties.Name="編輯器字體大小" />
                         <TextBlock
                             x:Name="FontSizeValueText"
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Right"
+                            Style="{StaticResource MutedCaptionTextStyle}" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="200" />
+                            <ColumnDefinition Width="48" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="行高" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <Slider
+                            x:Name="LineHeightSlider"
+                            Grid.Column="1"
+                            Minimum="1.3"
+                            Maximum="2.2"
+                            StepFrequency="0.1"
+                            ValueChanged="OnLineHeightChanged"
+                            AutomationProperties.Name="編輯器行高" />
+                        <TextBlock
+                            x:Name="LineHeightValueText"
                             Grid.Column="2"
                             VerticalAlignment="Center"
                             HorizontalAlignment="Right"

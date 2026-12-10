@@ -21,6 +21,7 @@ public sealed partial class App : Application
     public App()
     {
         InitializeComponent();
+        UnhandledException += OnUnhandledException;
 
         _singleInstance = new SingleInstanceService();
         _host = Host.CreateDefaultBuilder()
@@ -74,6 +75,12 @@ public sealed partial class App : Application
         {
             _mainWindow?.BringToFront();
         });
+    }
+
+    private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
+    {
+        var logger = _host?.Services.GetService<ILogger<App>>();
+        logger?.LogCritical(e.Exception, "未處理的應用程式例外：{Message}", e.Message);
     }
 
     private void OnMainWindowClosed(object sender, WindowEventArgs args)

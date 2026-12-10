@@ -24,7 +24,32 @@ let isDarkTheme = false;
 let suppressEmit = false;
 let lastEmittedContent = null;
 let noteCompletions = [];
+let knownNoteNames = new Set();
 let tagCompletions = [];
+
+function rebuildKnownNoteNames() {
+  const set = new Set();
+  for (const n of noteCompletions) {
+    if (n.name) set.add(n.name.toLowerCase());
+    if (n.path) {
+      const normalized = n.path.replace(/\\/g, '/').replace(/\.md$/i, '').toLowerCase();
+      set.add(normalized);
+    }
+    if (Array.isArray(n.aliases)) {
+      for (const alias of n.aliases) {
+        if (alias) set.add(alias.toLowerCase());
+      }
+    }
+  }
+  knownNoteNames = set;
+}
+
+function isKnownNoteTarget(target) {
+  if (!target) return false;
+  if (knownNoteNames.size === 0) return true;
+  const cleaned = target.trim().replace(/\\/g, '/').replace(/\.md$/i, '').toLowerCase();
+  return knownNoteNames.has(cleaned);
+}
 let mermaidCounter = 0;
 let mermaidInstance = null;
 let mermaidLoadPromise = null;
@@ -69,6 +94,8 @@ async function getMermaid() {
 }
 
 const setModeEffect = StateEffect.define();
+const refreshLiveDecorationsEffect = StateEffect.define();
+let isPointerDown = false;
 
 function postToHost(payload) {
   if (window.chrome && window.chrome.webview) {
@@ -136,20 +163,27 @@ class CheckboxWidget extends WidgetType {
 }
 
 class WikiLinkWidget extends WidgetType {
-  constructor(target, anchor, label) {
+  constructor(target, anchor, label, resolved = true) {
     super();
     this.target = target;
     this.anchor = anchor;
     this.label = label;
+    this.resolved = resolved;
   }
   eq(other) {
-    return other.target === this.target && other.anchor === this.anchor && other.label === this.label;
+    return (
+      other.target === this.target &&
+      other.anchor === this.anchor &&
+      other.label === this.label &&
+      other.resolved === this.resolved
+    );
   }
   toDOM() {
     const span = document.createElement('a');
-    span.className = 'md-wikilink';
+    span.className = this.resolved ? 'md-wikilink' : 'md-wikilink md-wikilink-unresolved';
     span.textContent = this.label;
-    span.title = this.anchor ? `${this.target}#${this.anchor}` : this.target;
+    const baseTitle = this.anchor ? `${this.target}#${this.anchor}` : this.target;
+    span.title = this.resolved ? baseTitle : `${baseTitle}（尚未建立，點擊建立）`;
     span.addEventListener('mousedown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -308,6 +342,186 @@ class HrWidget extends WidgetType {
   }
 }
 
+class BulletWidget extends WidgetType {
+  constructor(depth) {
+    super();
+    this.depth = depth;
+  }
+  eq(other) {
+    return other.depth === this.depth;
+  }
+  toDOM() {
+    const span = document.createElement('span');
+    span.className = 'md-list-bullet';
+    span.textContent = this.depth % 2 === 0 ? '•' : '◦';
+    return span;
+  }
+}
+
+class ExternalLinkWidget extends WidgetType {
+  constructor(label, url) {
+    super();
+    this.label = label;
+    this.url = url;
+  }
+  eq(other) {
+    return other.label === this.label && other.url === this.url;
+  }
+  toDOM() {
+    const a = document.createElement('a');
+    a.className = 'md-ext-link';
+    a.textContent = this.label;
+    a.title = this.url;
+    a.href = '#';
+    a.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      postToHost({ type: 'openExternalLink', url: this.url });
+    });
+    return a;
+  }
+}
+
+class CodeBlockHeaderWidget extends WidgetType {
+  constructor(lang, code) {
+    super();
+    this.lang = lang;
+    this.code = code;
+  }
+  eq(other) {
+    return other.lang === this.lang && other.code === this.code;
+  }
+  toDOM() {
+    const wrap = document.createElement('span');
+    wrap.className = 'md-code-header-widget';
+    if (this.lang) {
+      const badge = document.createElement('span');
+      badge.className = 'md-code-lang-badge';
+      badge.textContent = this.lang;
+      wrap.appendChild(badge);
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'md-code-copy-inline';
+    btn.textContent = '複製';
+    btn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      navigator.clipboard.writeText(this.code || '').then(
+        () => {
+          btn.textContent = '已複製';
+          setTimeout(() => {
+            btn.textContent = '複製';
+          }, 1500);
+        },
+        () => {
+          btn.textContent = '複製失敗';
+        }
+      );
+    });
+    wrap.appendChild(btn);
+    return wrap;
+  }
+}
+
+const CALLOUT_META = {
+  note: { icon: '📝', label: 'Note', cls: 'note' },
+  info: { icon: 'ℹ️', label: 'Info', cls: 'info' },
+  tip: { icon: '💡', label: 'Tip', cls: 'tip' },
+  success: { icon: '✅', label: 'Success', cls: 'success' },
+  important: { icon: '✨', label: 'Important', cls: 'important' },
+  example: { icon: '📌', label: 'Example', cls: 'example' },
+  warning: { icon: '⚠️', label: 'Warning', cls: 'warning' },
+  question: { icon: '❓', label: 'Question', cls: 'question' },
+  caution: { icon: '🔥', label: 'Caution', cls: 'caution' },
+  danger: { icon: '🚨', label: 'Danger', cls: 'danger' },
+  bug: { icon: '🐛', label: 'Bug', cls: 'bug' },
+  quote: { icon: '💬', label: 'Quote', cls: 'quote' },
+};
+
+function getCalloutMeta(rawKind) {
+  const key = (rawKind || 'note').toLowerCase();
+  return CALLOUT_META[key] || { icon: '📝', label: rawKind || 'Note', cls: 'note' };
+}
+
+class CalloutWidget extends WidgetType {
+  constructor(kind, title, body) {
+    super();
+    this.kind = kind;
+    this.title = title;
+    this.body = body;
+  }
+  eq(other) {
+    return other.kind === this.kind && other.title === this.title && other.body === this.body;
+  }
+  toDOM(view) {
+    const outer = document.createElement('div');
+    outer.className = 'md-callout-widget';
+    const meta = getCalloutMeta(this.kind);
+    const card = document.createElement('div');
+    card.className = `md-callout md-callout-${meta.cls}`;
+
+    const header = document.createElement('div');
+    header.className = 'md-callout-title';
+    const icon = document.createElement('span');
+    icon.className = 'md-callout-icon';
+    icon.textContent = meta.icon;
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = this.title || meta.label;
+    header.appendChild(icon);
+    header.appendChild(titleSpan);
+    card.appendChild(header);
+
+    if (this.body.trim()) {
+      const bodyEl = document.createElement('div');
+      bodyEl.className = 'md-callout-body';
+      try {
+        const rendered = marked.parse(this.body, { gfm: true, breaks: false, async: false });
+        bodyEl.innerHTML = sanitizeHtml(String(rendered));
+      } catch {
+        bodyEl.textContent = this.body;
+      }
+      card.appendChild(bodyEl);
+    }
+
+    card.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      focusWidgetSource(view, outer, true);
+    });
+    outer.appendChild(card);
+    return outer;
+  }
+}
+
+class TableWidget extends WidgetType {
+  constructor(markdownSource) {
+    super();
+    this.markdownSource = markdownSource;
+  }
+  eq(other) {
+    return other.markdownSource === this.markdownSource;
+  }
+  toDOM(view) {
+    const wrap = document.createElement('div');
+    wrap.className = 'md-table-widget';
+    try {
+      const rendered = marked.parse(this.markdownSource, { gfm: true, breaks: false, async: false });
+      wrap.innerHTML = sanitizeHtml(String(rendered));
+    } catch {
+      wrap.textContent = this.markdownSource;
+    }
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      focusWidgetSource(view, wrap, true);
+    });
+    return wrap;
+  }
+}
+
 // --- Live Preview Decoration Builder ---
 
 function selectionIntersects(state, from, to) {
@@ -377,10 +591,13 @@ function scanBlockRanges(doc) {
             endLine: i,
           });
         } else {
+          const code = doc.sliceString(startLineObj.to + 1, line.from);
           blocks.push({
             type: 'codeblock',
             from,
             to,
+            lang: fenceLang,
+            code,
             startLine: fenceStartLine,
             endLine: i,
           });
@@ -400,6 +617,69 @@ function scanBlockRanges(doc) {
         const to = line.to;
         const tex = doc.sliceString(startLineObj.to + 1, line.from).trim();
         blocks.push({ type: 'mathblock', from, to, tex });
+      }
+      continue;
+    }
+
+    if (inFence || inMathBlock) {
+      continue;
+    }
+
+    // Callout block: > [!TYPE] Optional Title
+    const calloutMatch = /^\s*>\s*\[!([a-zA-Z]+)\][+-]?(?:\s+(.*))?$/.exec(line.text);
+    if (calloutMatch) {
+      const startLineObj = line;
+      const bodyLines = [];
+      let endLine = i;
+      while (endLine + 1 <= lineCount) {
+        const nextLine = doc.line(endLine + 1);
+        if (/^\s*>/.test(nextLine.text)) {
+          bodyLines.push(nextLine.text.replace(/^\s*>\s?/, ''));
+          endLine++;
+        } else {
+          break;
+        }
+      }
+      const endLineObj = doc.line(endLine);
+      blocks.push({
+        type: 'callout',
+        from: startLineObj.from,
+        to: endLineObj.to,
+        startLine: i,
+        endLine,
+        kind: calloutMatch[1],
+        title: (calloutMatch[2] || '').trim(),
+        body: bodyLines.join('\n'),
+      });
+      i = endLine;
+      continue;
+    }
+
+    // GFM Table block: header line with | followed by separator line
+    if (line.text.includes('|') && i + 1 <= lineCount) {
+      const nextText = doc.line(i + 1).text;
+      if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(nextText)) {
+        const startLineObj = line;
+        let endLine = i + 1;
+        while (endLine + 1 <= lineCount) {
+          const candidate = doc.line(endLine + 1).text;
+          if (candidate.trim().length > 0 && candidate.includes('|')) {
+            endLine++;
+          } else {
+            break;
+          }
+        }
+        const endLineObj = doc.line(endLine);
+        blocks.push({
+          type: 'table',
+          from: startLineObj.from,
+          to: endLineObj.to,
+          startLine: i,
+          endLine,
+          markdown: doc.sliceString(startLineObj.from, endLineObj.to),
+        });
+        i = endLine;
+        continue;
       }
     }
   }
@@ -451,13 +731,75 @@ function buildBlockDecorations(state, rawBlocks) {
         });
       }
     } else if (blk.type === 'frontmatter') {
-      if (!selectionIntersects(state, blk.from, blk.to)) {
-        hiddenRanges.push(blk);
-        addLineDecorations(blk, 'md-frontmatter-line');
+      hiddenRanges.push(blk);
+      for (let ln = blk.startLine; ln <= blk.endLine; ln++) {
+        const lineFrom = doc.line(ln).from;
+        const cls = [
+          'md-frontmatter-line',
+          ln === blk.startLine ? 'md-frontmatter-start' : '',
+          ln === blk.endLine ? 'md-frontmatter-end' : '',
+        ].filter(Boolean).join(' ');
+        decos.push({
+          from: lineFrom,
+          to: lineFrom,
+          deco: Decoration.line({ class: cls }),
+        });
       }
     } else if (blk.type === 'codeblock') {
       hiddenRanges.push(blk);
-      addLineDecorations(blk, 'md-codeblock-line');
+      for (let ln = blk.startLine; ln <= blk.endLine; ln++) {
+        const lineObj = doc.line(ln);
+        const isStart = ln === blk.startLine;
+        const isEnd = ln === blk.endLine;
+        const cls = [
+          'md-codeblock-line',
+          isStart ? 'md-codeblock-start md-codeblock-fence' : '',
+          isEnd ? 'md-codeblock-end md-codeblock-fence' : '',
+        ].filter(Boolean).join(' ');
+        decos.push({
+          from: lineObj.from,
+          to: lineObj.from,
+          deco: Decoration.line({ class: cls }),
+        });
+        if (isStart && !selectionIntersects(state, lineObj.from, lineObj.to)) {
+          decos.push({
+            from: lineObj.to,
+            to: lineObj.to,
+            deco: Decoration.widget({
+              widget: new CodeBlockHeaderWidget(blk.lang, blk.code),
+              side: 1,
+            }),
+          });
+        }
+      }
+    } else if (blk.type === 'callout') {
+      hiddenRanges.push(blk);
+      if (!selectionIntersects(state, blk.from, blk.to)) {
+        decos.push({
+          from: blk.from,
+          to: blk.to,
+          deco: Decoration.replace({
+            widget: new CalloutWidget(blk.kind, blk.title, blk.body),
+            block: true,
+          }),
+        });
+      } else {
+        addLineDecorations(blk, 'md-callout-edit-line');
+      }
+    } else if (blk.type === 'table') {
+      hiddenRanges.push(blk);
+      if (!selectionIntersects(state, blk.from, blk.to)) {
+        decos.push({
+          from: blk.from,
+          to: blk.to,
+          deco: Decoration.replace({
+            widget: new TableWidget(blk.markdown),
+            block: true,
+          }),
+        });
+      } else {
+        addLineDecorations(blk, 'md-table-edit-line');
+      }
     }
   }
 
@@ -494,7 +836,10 @@ const liveBlockField = StateField.define({
     if (tr.docChanged) {
       return buildBlockDecorations(tr.state, scanBlockRanges(tr.state.doc));
     }
-    if (tr.selection || tr.effects.some((e) => e.is(setModeEffect))) {
+    const forceRefresh = tr.effects.some(
+      (e) => e.is(setModeEffect) || e.is(refreshLiveDecorationsEffect)
+    );
+    if (forceRefresh || (tr.selection && !isPointerDown)) {
       // Document is unchanged: reuse the cached block ranges instead of
       // rescanning every line on each cursor move or selection change.
       return buildBlockDecorations(tr.state, value.raw);
@@ -546,16 +891,36 @@ function buildVisibleInlineDecorations(view) {
             to: line.from + hMatch[0].length,
             deco: Decoration.replace({}),
           });
+        } else {
+          decos.push({
+            from: line.from,
+            to: line.from + hMatch[0].length,
+            deco: Decoration.mark({ class: 'md-syntax-muted' }),
+          });
         }
       }
 
       // Blockquote
-      if (/^\s*>\s?/.test(text)) {
+      const bqMatch = /^(\s*>\s?)/.exec(text);
+      if (bqMatch) {
         decos.push({
           from: line.from,
           to: line.from,
           deco: Decoration.line({ class: 'md-blockquote-line' }),
         });
+        if (!cursorOnLine) {
+          decos.push({
+            from: line.from,
+            to: line.from + bqMatch[1].length,
+            deco: Decoration.replace({}),
+          });
+        } else {
+          decos.push({
+            from: line.from,
+            to: line.from + bqMatch[1].length,
+            deco: Decoration.mark({ class: 'md-syntax-muted' }),
+          });
+        }
       }
 
       // Horizontal rule
@@ -586,6 +951,19 @@ function buildVisibleInlineDecorations(view) {
             deco: Decoration.mark({ class: 'md-task-done' }),
           });
         }
+      } else if (!cbMatch && !cursorOnLine) {
+        // Unordered list bullet visualization
+        const ulMatch = /^(\s*)([-*+])(\s+)/.exec(text);
+        if (ulMatch) {
+          const indentDepth = Math.floor(ulMatch[1].replace(/\t/g, '  ').length / 2);
+          const markerFrom = line.from + ulMatch[1].length;
+          const markerTo = markerFrom + ulMatch[2].length;
+          decos.push({
+            from: markerFrom,
+            to: markerTo,
+            deco: Decoration.replace({ widget: new BulletWidget(indentDepth) }),
+          });
+        }
       }
 
       // Collect inline code spans first so other inline parsers skip them
@@ -600,6 +978,9 @@ function buildVisibleInlineDecorations(view) {
         if (!selectionIntersects(state, from, to)) {
           decos.push({ from, to: from + 1, deco: Decoration.replace({}) });
           decos.push({ from: to - 1, to, deco: Decoration.replace({}) });
+        } else {
+          decos.push({ from, to: from + 1, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
+          decos.push({ from: to - 1, to, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
         }
       }
 
@@ -620,6 +1001,20 @@ function buildVisibleInlineDecorations(view) {
         }
       }
 
+      // Standard Markdown links [label](url)
+      const extLinkRegex = /(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g;
+      while ((m = extLinkRegex.exec(text)) !== null) {
+        const from = line.from + m.index;
+        const to = from + m[0].length;
+        if (!isInsideInlineCode(from, to) && !selectionIntersects(state, from, to)) {
+          decos.push({
+            from,
+            to,
+            deco: Decoration.replace({ widget: new ExternalLinkWidget(m[1], m[2].trim()) }),
+          });
+        }
+      }
+
       // WikiLinks [[target#anchor|alias]]
       const wikiRegex = /\[\[([^\]|#\r\n]+)(?:#([^\]|\r\n]+))?(?:\|([^\]\r\n]+))?\]\]/g;
       while ((m = wikiRegex.exec(text)) !== null) {
@@ -629,10 +1024,11 @@ function buildVisibleInlineDecorations(view) {
           const target = m[1].trim();
           const anchor = m[2] ? m[2].trim() : null;
           const label = m[3] ? m[3].trim() : (anchor ? `${target} > ${anchor}` : target);
+          const resolved = isKnownNoteTarget(target);
           decos.push({
             from,
             to,
-            deco: Decoration.replace({ widget: new WikiLinkWidget(target, anchor, label) }),
+            deco: Decoration.replace({ widget: new WikiLinkWidget(target, anchor, label, resolved) }),
           });
         }
       }
@@ -661,6 +1057,25 @@ function buildVisibleInlineDecorations(view) {
         if (!selectionIntersects(state, from, to)) {
           decos.push({ from, to: from + 2, deco: Decoration.replace({}) });
           decos.push({ from: to - 2, to, deco: Decoration.replace({}) });
+        } else {
+          decos.push({ from, to: from + 2, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
+          decos.push({ from: to - 2, to, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
+        }
+      }
+
+      // Italic *text* (skip bold **)
+      const italicRegex = /(?<!\*)\*(?!\*|\s)([^*\n]+?)(?<!\s)\*(?!\*)/g;
+      while ((m = italicRegex.exec(text)) !== null) {
+        const from = line.from + m.index;
+        const to = from + m[0].length;
+        if (isInsideInlineCode(from, to)) continue;
+        decos.push({ from, to, deco: Decoration.mark({ class: 'md-italic' }) });
+        if (!selectionIntersects(state, from, to)) {
+          decos.push({ from, to: from + 1, deco: Decoration.replace({}) });
+          decos.push({ from: to - 1, to, deco: Decoration.replace({}) });
+        } else {
+          decos.push({ from, to: from + 1, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
+          decos.push({ from: to - 1, to, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
         }
       }
 
@@ -674,6 +1089,9 @@ function buildVisibleInlineDecorations(view) {
         if (!selectionIntersects(state, from, to)) {
           decos.push({ from, to: from + 2, deco: Decoration.replace({}) });
           decos.push({ from: to - 2, to, deco: Decoration.replace({}) });
+        } else {
+          decos.push({ from, to: from + 2, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
+          decos.push({ from: to - 2, to, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
         }
       }
 
@@ -687,6 +1105,9 @@ function buildVisibleInlineDecorations(view) {
         if (!selectionIntersects(state, from, to)) {
           decos.push({ from, to: from + 2, deco: Decoration.replace({}) });
           decos.push({ from: to - 2, to, deco: Decoration.replace({}) });
+        } else {
+          decos.push({ from, to: from + 2, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
+          decos.push({ from: to - 2, to, deco: Decoration.mark({ class: 'md-syntax-muted' }) });
         }
       }
 
@@ -714,11 +1135,14 @@ const liveInlinePlugin = ViewPlugin.fromClass(
       this.decorations = buildVisibleInlineDecorations(view);
     }
     update(update) {
+      const forceRefresh = update.transactions.some((tr) =>
+        tr.effects.some((e) => e.is(setModeEffect) || e.is(refreshLiveDecorationsEffect))
+      );
       if (
         update.docChanged ||
         update.viewportChanged ||
-        update.selectionSet ||
-        update.transactions.some((tr) => tr.effects.some((e) => e.is(setModeEffect)))
+        forceRefresh ||
+        (update.selectionSet && !isPointerDown)
       ) {
         this.decorations = buildVisibleInlineDecorations(update.view);
       }
@@ -729,7 +1153,29 @@ const liveInlinePlugin = ViewPlugin.fromClass(
   }
 );
 
-// --- Autocomplete for [[WikiLinks]] and #tags ---
+// --- Autocomplete for [[WikiLinks]], #tags, and /slash commands ---
+
+function getTodayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+const SLASH_COMMANDS = [
+  { label: '/table', detail: '插入 Markdown 表格', keywords: 'table 表格', insert: () => '| 欄位 1 | 欄位 2 | 欄位 3 |\n| --- | --- | --- |\n| 內容 | 內容 | 內容 |\n' },
+  { label: '/code', detail: '插入程式碼區塊', keywords: 'code 程式碼', insert: () => '```\n\n```\n' },
+  { label: '/callout', detail: '插入提示區塊 (Callout)', keywords: 'callout note 提示', insert: () => '> [!NOTE] 標題\n> 內容說明\n' },
+  { label: '/mermaid', detail: '插入 Mermaid 流程圖', keywords: 'mermaid 圖表 流程', insert: () => '```mermaid\nflowchart TD\n    A[開始] --> B[處理]\n    B --> C[完成]\n```\n' },
+  { label: '/math', detail: '插入區塊數學公式', keywords: 'math katex 公式', insert: () => '$$\nE = mc^2\n$$\n' },
+  { label: '/task', detail: '插入待辦事項', keywords: 'task todo 待辦', insert: () => '- [ ] ' },
+  { label: '/date', detail: '插入今日日期', keywords: 'date today 日期 今天', insert: () => getTodayIsoDate() },
+  { label: '/hr', detail: '插入分隔線', keywords: 'hr divider 分隔線', insert: () => '---\n' },
+  { label: '/h1', detail: '標題 1', keywords: 'h1 heading 標題', insert: () => '# ' },
+  { label: '/h2', detail: '標題 2', keywords: 'h2 heading 標題', insert: () => '## ' },
+  { label: '/h3', detail: '標題 3', keywords: 'h3 heading 標題', insert: () => '### ' },
+];
 
 function mdNotebookAutocomplete(context) {
   const wikiMatch = context.matchBefore(/\[\[[^\]\n]*$/);
@@ -741,6 +1187,7 @@ function mdNotebookAutocomplete(context) {
       .map((n) => ({
         label: n.name,
         detail: n.path,
+        type: 'wiki',
         apply: `[[${n.name}]]`,
       }));
     return { from: wikiMatch.from, options };
@@ -754,9 +1201,34 @@ function mdNotebookAutocomplete(context) {
       .slice(0, 25)
       .map((t) => ({
         label: `#${t}`,
+        type: 'tag',
         apply: `#${t}`,
       }));
     return { from: tagMatch.from, options };
+  }
+
+  const slashMatch = context.matchBefore(/(?:^|\s)\/[\p{L}\p{N}_-]*$/u);
+  if (slashMatch) {
+    const slashIndex = slashMatch.text.lastIndexOf('/');
+    const from = slashMatch.from + slashIndex;
+    const query = slashMatch.text.slice(slashIndex + 1).toLowerCase();
+    const options = SLASH_COMMANDS
+      .filter((cmd) => !query || cmd.label.slice(1).includes(query) || cmd.keywords.toLowerCase().includes(query) || cmd.detail.toLowerCase().includes(query))
+      .map((cmd) => ({
+        label: cmd.label,
+        detail: cmd.detail,
+        type: 'slash',
+        apply: (view, completion, rangeFrom, rangeTo) => {
+          const text = cmd.insert();
+          view.dispatch({
+            changes: { from: rangeFrom, to: rangeTo, insert: text },
+            selection: { anchor: rangeFrom + text.length },
+          });
+        },
+      }));
+    if (options.length > 0) {
+      return { from, options, filter: false };
+    }
   }
 
   return null;
@@ -768,14 +1240,20 @@ const mdHighlightStyle = HighlightStyle.define([
   { tag: tags.heading, fontWeight: '700', color: 'var(--md-text-primary)' },
   { tag: tags.strong, fontWeight: '700' },
   { tag: tags.emphasis, fontStyle: 'italic' },
-  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.strikethrough, textDecoration: 'line-through', color: 'var(--md-text-muted)' },
   { tag: tags.link, color: 'var(--md-link)' },
   { tag: tags.url, color: 'var(--md-link)' },
-  { tag: tags.monospace, fontFamily: "'Cascadia Code', Consolas, monospace" },
-  { tag: tags.quote, color: 'var(--md-text-secondary)', fontStyle: 'italic' },
-  { tag: tags.keyword, color: 'var(--md-accent)' },
-  { tag: tags.string, color: '#2ea043' },
-  { tag: tags.comment, color: 'var(--md-text-muted)', fontStyle: 'italic' },
+  { tag: tags.monospace, fontFamily: 'var(--md-mono-family)' },
+  { tag: tags.quote, color: 'var(--md-text-secondary)' },
+  { tag: [tags.processingInstruction, tags.meta, tags.contentSeparator], color: 'var(--md-text-muted)' },
+  { tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword, tags.operatorKeyword], color: 'var(--syn-keyword)', fontWeight: '500' },
+  { tag: [tags.string, tags.special(tags.string)], color: 'var(--syn-string)' },
+  { tag: [tags.number, tags.bool, tags.atom, tags.null], color: 'var(--syn-number)' },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: 'var(--syn-comment)', fontStyle: 'italic' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: 'var(--syn-function)' },
+  { tag: [tags.typeName, tags.className, tags.tagName], color: 'var(--syn-type)' },
+  { tag: [tags.propertyName, tags.attributeName], color: 'var(--syn-variable)' },
+  { tag: [tags.operator, tags.punctuation], color: 'var(--syn-operator)' },
 ]);
 
 // --- Formatting Helper Commands ---
@@ -1024,7 +1502,8 @@ async function renderReadingView(markdownText) {
   html = html.replace(/MDNBWIKILINK(\d+)TOKEN/g, (_, idx) => {
     const item = wikiLinks[Number(idx)];
     if (!item) return '';
-    return `<a class="md-wikilink" href="#" data-wiki-target="${escapeHtml(item.target)}" data-wiki-anchor="${escapeHtml(item.anchor)}">${escapeHtml(item.label)}</a>`;
+    const cls = isKnownNoteTarget(item.target) ? 'md-wikilink' : 'md-wikilink md-wikilink-unresolved';
+    return `<a class="${cls}" href="#" data-wiki-target="${escapeHtml(item.target)}" data-wiki-anchor="${escapeHtml(item.anchor)}">${escapeHtml(item.label)}</a>`;
   });
   readingEl.innerHTML = fmHtml + html;
 
@@ -1062,7 +1541,46 @@ async function renderReadingView(markdownText) {
     }
   }
 
-  // Wire WikiLink clicks
+  // Transform Callout blockquotes (> [!TYPE] Title)
+  readingEl.querySelectorAll('blockquote').forEach((bq) => {
+    const firstP = bq.firstElementChild;
+    if (!firstP || firstP.tagName !== 'P') return;
+    const rawHtml = firstP.innerHTML;
+    const m = /^\s*\[!([a-zA-Z]+)\][+-]?(?:[ \t]+([^\n<]*))?(?:<br\s*\/?>|\n)?([\s\S]*)$/i.exec(rawHtml);
+    if (!m) return;
+
+    const meta = getCalloutMeta(m[1]);
+    const customTitle = (m[2] || '').trim();
+    const restFirstP = (m[3] || '').trim();
+
+    const card = document.createElement('div');
+    card.className = `md-callout md-callout-${meta.cls}`;
+
+    const header = document.createElement('div');
+    header.className = 'md-callout-title';
+    header.innerHTML = `<span class="md-callout-icon">${meta.icon}</span><span>${escapeHtml(customTitle || meta.label)}</span>`;
+    card.appendChild(header);
+
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'md-callout-body';
+    if (restFirstP) {
+      const p = document.createElement('p');
+      p.innerHTML = restFirstP;
+      bodyEl.appendChild(p);
+    }
+    let sibling = firstP.nextSibling;
+    while (sibling) {
+      const next = sibling.nextSibling;
+      bodyEl.appendChild(sibling);
+      sibling = next;
+    }
+    if (bodyEl.childNodes.length > 0) {
+      card.appendChild(bodyEl);
+    }
+    bq.replaceWith(card);
+  });
+
+  // Wire WikiLink clicks & external link clicks
   readingEl.querySelectorAll('a.md-wikilink').forEach((a) => {
     a.addEventListener('click', (e) => {
       e.preventDefault();
@@ -1072,6 +1590,50 @@ async function renderReadingView(markdownText) {
         anchor: a.dataset.wikiAnchor || null,
       });
     });
+  });
+
+  readingEl.querySelectorAll('a:not(.md-wikilink)').forEach((a) => {
+    const href = a.getAttribute('href') || '';
+    if (/^https?:\/\//i.test(href)) {
+      a.classList.add('md-ext-link');
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        postToHost({ type: 'openExternalLink', url: href });
+      });
+    }
+  });
+
+  // Add language badge & copy buttons to fenced code blocks in reading view
+  readingEl.querySelectorAll('pre > code').forEach((codeEl) => {
+    const pre = codeEl.parentElement;
+    if (!pre || pre.querySelector('.code-copy-btn')) return;
+    const langClass = Array.from(codeEl.classList).find((c) => c.startsWith('language-'));
+    if (langClass) {
+      const langName = langClass.slice('language-'.length);
+      if (langName) {
+        pre.classList.add('has-lang');
+        const label = document.createElement('span');
+        label.className = 'code-lang-label';
+        label.textContent = langName;
+        pre.appendChild(label);
+      }
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'code-copy-btn';
+    btn.textContent = '複製';
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(codeEl.textContent || '');
+        btn.textContent = '已複製';
+        setTimeout(() => {
+          btn.textContent = '複製';
+        }, 1500);
+      } catch {
+        btn.textContent = '複製失敗';
+      }
+    });
+    pre.appendChild(btn);
   });
 }
 
@@ -1166,6 +1728,72 @@ async function inlineLocalImagesForExport(container) {
 
 const editorHost = document.getElementById('editor-host');
 const readingHost = document.getElementById('reading-view');
+const selectionToolbar = document.getElementById('selection-toolbar');
+let selectionToolbarTimer = null;
+
+function hideSelectionToolbar() {
+  if (selectionToolbar) {
+    selectionToolbar.classList.remove('visible');
+  }
+}
+
+function updateSelectionToolbar(view) {
+  if (!selectionToolbar || !view || currentMode === 'reading') {
+    hideSelectionToolbar();
+    return;
+  }
+  const sel = view.state.selection.main;
+  if (isPointerDown || sel.empty || !view.hasFocus) {
+    hideSelectionToolbar();
+    return;
+  }
+
+  const fromCoords = view.coordsAtPos(sel.from);
+  const toCoords = view.coordsAtPos(sel.to);
+  if (!fromCoords || !toCoords) {
+    hideSelectionToolbar();
+    return;
+  }
+
+  const midX = (fromCoords.left + toCoords.right) / 2;
+  const topY = Math.min(fromCoords.top, toCoords.top);
+  const bottomY = Math.max(fromCoords.bottom, toCoords.bottom);
+
+  selectionToolbar.classList.add('visible');
+  const tbWidth = selectionToolbar.offsetWidth || 240;
+  const tbHeight = selectionToolbar.offsetHeight || 36;
+  const clampedX = Math.max(tbWidth / 2 + 12, Math.min(window.innerWidth - tbWidth / 2 - 12, midX));
+  const y = topY - tbHeight - 10 > 8 ? topY - tbHeight - 10 : bottomY + 10;
+
+  selectionToolbar.style.left = `${clampedX}px`;
+  selectionToolbar.style.top = `${y}px`;
+}
+
+function scheduleSelectionToolbarUpdate(view) {
+  clearTimeout(selectionToolbarTimer);
+  selectionToolbarTimer = setTimeout(() => updateSelectionToolbar(view), 45);
+}
+
+if (selectionToolbar) {
+  selectionToolbar.addEventListener('mousedown', (e) => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const action = btn.dataset.action;
+    switch (action) {
+      case 'bold': wrapSelection(editorView, '**'); break;
+      case 'italic': wrapSelection(editorView, '*'); break;
+      case 'strikethrough': wrapSelection(editorView, '~~'); break;
+      case 'highlight': wrapSelection(editorView, '=='); break;
+      case 'code': wrapSelection(editorView, '`'); break;
+      case 'wikilink': wrapSelection(editorView, '[[', ']]'); break;
+      case 'link': insertMarkdownLink(editorView, false); break;
+    }
+    editorView.focus();
+    scheduleSelectionToolbarUpdate(editorView);
+  });
+}
 
 const emitPlugin = ViewPlugin.fromClass(
   class {
@@ -1176,6 +1804,10 @@ const emitPlugin = ViewPlugin.fromClass(
     update(update) {
       if ((update.docChanged || update.selectionSet) && !suppressEmit) {
         scheduleCursorStats();
+        scheduleSelectionToolbarUpdate(update.view);
+      }
+      if (update.focusChanged && !update.view.hasFocus) {
+        hideSelectionToolbar();
       }
       if (update.docChanged && !suppressEmit) {
         clearTimeout(this.timer);
@@ -1201,6 +1833,20 @@ const emitPlugin = ViewPlugin.fromClass(
   }
 );
 
+function sendImageFileToHost(file) {
+  if (!file || !file.type.startsWith('image/')) return false;
+  const ext = file.type.split('/')[1] || 'png';
+  const reader = new FileReader();
+  reader.onload = () => {
+    const base64 = String(reader.result).split(',')[1];
+    if (base64) {
+      postToHost({ type: 'requestImageSave', base64, extension: ext });
+    }
+  };
+  reader.readAsDataURL(file);
+  return true;
+}
+
 const editorExtensions = [
   history(),
   drawSelection(),
@@ -1216,24 +1862,63 @@ const editorExtensions = [
   emitPlugin,
   customKeymap,
   keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+  EditorView.domEventObservers({
+    mousedown(event) {
+      if (event.button === 0) {
+        isPointerDown = true;
+        hideSelectionToolbar();
+      }
+    },
+  }),
   EditorView.domEventHandlers({
-    paste(event) {
+    paste(event, view) {
       const items = event.clipboardData?.items;
-      if (!items) return false;
-      for (const item of items) {
-        if (item.type.startsWith('image/')) {
+      if (items) {
+        for (const item of items) {
+          if (item.type.startsWith('image/')) {
+            event.preventDefault();
+            return sendImageFileToHost(item.getAsFile());
+          }
+        }
+      }
+
+      // Paste URL over selected text -> [selected](url)
+      const { from, to } = view.state.selection.main;
+      if (from < to) {
+        const pasted = (event.clipboardData?.getData('text/plain') || '').trim();
+        if (/^https?:\/\/\S+$/i.test(pasted)) {
           event.preventDefault();
-          const file = item.getAsFile();
-          if (!file) return true;
-          const ext = item.type.split('/')[1] || 'png';
-          const reader = new FileReader();
-          reader.onload = () => {
-            const base64 = String(reader.result).split(',')[1];
-            postToHost({ type: 'requestImageSave', base64, extension: ext });
-          };
-          reader.readAsDataURL(file);
+          const selected = view.state.sliceDoc(from, to);
+          const replacement = `[${selected}](${pasted})`;
+          view.dispatch({
+            changes: { from, to, insert: replacement },
+            selection: { anchor: from + replacement.length },
+          });
           return true;
         }
+      }
+
+      return false;
+    },
+    dragover(event) {
+      if (event.dataTransfer?.types?.includes('Files')) {
+        event.preventDefault();
+        return true;
+      }
+      return false;
+    },
+    drop(event) {
+      const files = event.dataTransfer?.files;
+      if (!files || files.length === 0) return false;
+      let handled = false;
+      for (const file of files) {
+        if (sendImageFileToHost(file)) {
+          handled = true;
+        }
+      }
+      if (handled) {
+        event.preventDefault();
+        return true;
       }
       return false;
     },
@@ -1269,8 +1954,23 @@ const editorView = new EditorView({
   parent: editorHost,
 });
 
+editorView.scrollDOM.addEventListener('scroll', hideSelectionToolbar, { passive: true });
+
+function endPointerSelection() {
+  if (!isPointerDown) return;
+  isPointerDown = false;
+  editorView.dispatch({ effects: refreshLiveDecorationsEffect.of(null) });
+  scheduleSelectionToolbarUpdate(editorView);
+}
+
+window.addEventListener('mouseup', endPointerSelection);
+window.addEventListener('blur', endPointerSelection);
+window.addEventListener('dragend', endPointerSelection);
+
 function setEditorMode(mode) {
   currentMode = mode || 'live';
+  isPointerDown = false;
+  hideSelectionToolbar();
   if (currentMode === 'reading') {
     editorHost.style.display = 'none';
     readingHost.style.display = 'block';
@@ -1287,6 +1987,7 @@ function applyTheme(msg) {
   const t = msg.tokens;
   if (!t) return;
   isDarkTheme = !!msg.isDark;
+  document.documentElement.dataset.theme = isDarkTheme ? 'dark' : 'light';
   const root = document.documentElement.style;
   root.setProperty('--md-bg', t.surfaceBg);
   root.setProperty('--md-card', t.cardBg);
@@ -1305,6 +2006,7 @@ function applyTheme(msg) {
   if (msg.fontFamily) root.setProperty('--md-font-family', msg.fontFamily);
   if (msg.fontSize) root.setProperty('--md-font-size', `${msg.fontSize}px`);
   if (msg.lineHeight) root.setProperty('--md-line-height', String(msg.lineHeight));
+  document.body.classList.toggle('readable-line-length', msg.readableLineLength !== false);
 
   if (mermaidInstance) {
     mermaidInstance.initialize({
@@ -1499,6 +2201,12 @@ if (window.chrome && window.chrome.webview) {
       case 'updateAutocomplete': {
         noteCompletions = msg.notes || [];
         tagCompletions = msg.tags || [];
+        rebuildKnownNoteNames();
+        if (currentMode === 'reading') {
+          renderReadingView(editorView.state.doc.toString());
+        } else {
+          editorView.dispatch({ effects: setModeEffect.of(currentMode) });
+        }
         break;
       }
       case 'preparePrint': {
@@ -1514,6 +2222,7 @@ if (window.chrome && window.chrome.webview) {
         ]).then(async ([, katexCss]) => {
           const readingEl = document.getElementById('reading-view');
           const exportClone = readingEl ? readingEl.cloneNode(true) : document.createElement('article');
+          exportClone.querySelectorAll('.code-copy-btn').forEach((btn) => btn.remove());
           await inlineLocalImagesForExport(exportClone);
 
           const computed = getComputedStyle(document.documentElement);
@@ -1551,10 +2260,15 @@ a { color: var(--md-link, #0969da); text-decoration: none; }
 pre { background: var(--md-code-bg, #f6f8fa); border: 1px solid var(--md-border, #d0d7de); border-radius: 8px; padding: 12px 16px; overflow-x: auto; }
 code { font-family: "Cascadia Code", Consolas, monospace; font-size: 0.9em; }
 blockquote { border-left: 3px solid var(--md-accent, #0969da); margin: 12px 0; padding: 4px 16px; color: var(--md-text-secondary, #57606a); }
-table { border-collapse: collapse; width: 100%; margin: 12px 0; }
-th, td { border: 1px solid var(--md-border, #d0d7de); padding: 8px 12px; text-align: left; }
-th { background: var(--md-card, #f6f8fa); }
-img { max-width: 100%; border-radius: 6px; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; margin: 14px 0; border: 1px solid var(--md-border, #d0d7de); border-radius: 8px; overflow: hidden; }
+th, td { border-right: 1px solid var(--md-border, #d0d7de); border-bottom: 1px solid var(--md-border, #d0d7de); padding: 9px 13px; text-align: left; }
+th:last-child, td:last-child { border-right: none; }
+tr:last-child td { border-bottom: none; }
+th { background: var(--md-card, #f6f8fa); font-weight: 600; }
+.md-callout { border: 1px solid var(--md-border, #d0d7de); border-left: 4px solid var(--md-accent, #2563eb); background: var(--md-card, #f6f8fa); border-radius: 8px; padding: 12px 16px; margin: 12px 0; }
+.md-callout-title { display: flex; align-items: center; gap: 8px; font-weight: 650; margin-bottom: 6px; }
+.code-lang-label { display: block; font-size: 11px; text-transform: uppercase; color: var(--md-text-muted, #6e7781); margin-bottom: 6px; }
+img { max-width: 100%; border-radius: 8px; }
 mark.md-highlight { background: rgba(255, 212, 59, 0.35); padding: 0 3px; border-radius: 3px; }
 .reading-frontmatter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--md-border, #d0d7de); }
 .fm-chip { background: var(--md-card, #f6f8fa); border: 1px solid var(--md-border, #d0d7de); color: var(--md-text-secondary, #57606a); padding: 2px 8px; border-radius: 6px; font-size: 0.8em; }

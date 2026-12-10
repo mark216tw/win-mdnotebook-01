@@ -9,261 +9,200 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 頂部工具列：格式化 + 檢視模式切換 -->
+        <!-- 精簡頂部工具列：核心格式化 + 插入選單 + 分段檢視模式 -->
         <Border
             Grid.Row="0"
-            Padding="12,6"
+            Padding="10,5"
             Background="{ThemeResource AppSidebarBackgroundBrush}"
             BorderBrush="{ThemeResource AppBorderBrush}"
             BorderThickness="0,0,0,1">
-            <Grid>
+            <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <controls:WrapPanel
+                    x:Name="FormatToolbarPanel"
                     Grid.Column="0"
                     HorizontalSpacing="2"
                     VerticalSpacing="2"
-                    Margin="0,0,8,0"
                     VerticalAlignment="Center">
-                        <!-- 復原 / 重做 -->
-                        <Button
-                            Click="OnFormatUndoClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="復原"
-                            ToolTipService.ToolTip="復原 (Ctrl+Z)">
-                            <FontIcon Glyph="&#xE7A7;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatRedoClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="重做"
-                            ToolTipService.ToolTip="重做 (Ctrl+Y)">
-                            <FontIcon Glyph="&#xE7A6;" FontSize="14" />
-                        </Button>
+                    <!-- 復原 / 重做 -->
+                    <Button
+                        Click="OnFormatUndoClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="復原"
+                        ToolTipService.ToolTip="復原 (Ctrl+Z)">
+                        <FontIcon Glyph="&#xE7A7;" FontSize="13" />
+                    </Button>
+                    <Button
+                        Click="OnFormatRedoClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="重做"
+                        ToolTipService.ToolTip="重做 (Ctrl+Y)">
+                        <FontIcon Glyph="&#xE7A6;" FontSize="13" />
+                    </Button>
 
-                        <Border Style="{StaticResource ToolbarSeparatorStyle}" />
+                    <Border Style="{StaticResource ToolbarSeparatorStyle}" />
 
-                        <!-- 標題與文字樣式 -->
-                        <Button
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="標題階層"
-                            ToolTipService.ToolTip="標題階層 (H1 ~ H6)">
-                            <TextBlock Text="H" FontWeight="Bold" FontSize="13" />
-                            <Button.Flyout>
-                                <MenuFlyout>
-                                    <MenuFlyoutItem Text="標題 1 (#)" Click="OnFormatH1Click" />
-                                    <MenuFlyoutItem Text="標題 2 (##)" Click="OnFormatH2Click" />
-                                    <MenuFlyoutItem Text="標題 3 (###)" Click="OnFormatH3Click" />
-                                    <MenuFlyoutItem Text="標題 4 (####)" Click="OnFormatH4Click" />
-                                    <MenuFlyoutItem Text="標題 5 (#####)" Click="OnFormatH5Click" />
-                                    <MenuFlyoutItem Text="標題 6 (######)" Click="OnFormatH6Click" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
-                        <Button
-                            Click="OnFormatBoldClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="粗體"
-                            ToolTipService.ToolTip="粗體 (Ctrl+B)">
-                            <FontIcon Glyph="&#xE8DD;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatItalicClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="斜體"
-                            ToolTipService.ToolTip="斜體 (Ctrl+I)">
-                            <FontIcon Glyph="&#xE8DB;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatStrikethroughClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="刪除線"
-                            ToolTipService.ToolTip="刪除線 (Ctrl+Shift+X)">
-                            <FontIcon Glyph="&#xEDE0;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatHighlightClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="螢光標記"
-                            ToolTipService.ToolTip="螢光標記 (Ctrl+Shift+H)">
-                            <FontIcon Glyph="&#xE7E6;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatCodeClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="行內程式碼"
-                            ToolTipService.ToolTip="行內程式碼">
-                            <FontIcon Glyph="&#xE943;" FontSize="14" />
-                        </Button>
+                    <!-- 標題階層 -->
+                    <Button
+                        Style="{StaticResource ToolbarPillButtonStyle}"
+                        AutomationProperties.Name="標題階層"
+                        ToolTipService.ToolTip="標題階層 (H1 ~ H6)">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8D2;" FontSize="13" />
+                            <FontIcon Glyph="&#xE70D;" FontSize="9" />
+                        </StackPanel>
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="標題 1 (#)" Click="OnFormatH1Click" />
+                                <MenuFlyoutItem Text="標題 2 (##)" Click="OnFormatH2Click" />
+                                <MenuFlyoutItem Text="標題 3 (###)" Click="OnFormatH3Click" />
+                                <MenuFlyoutItem Text="標題 4 (####)" Click="OnFormatH4Click" />
+                                <MenuFlyoutItem Text="標題 5 (#####)" Click="OnFormatH5Click" />
+                                <MenuFlyoutItem Text="標題 6 (######)" Click="OnFormatH6Click" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
 
-                        <Border Style="{StaticResource ToolbarSeparatorStyle}" />
+                    <!-- 核心文字樣式 -->
+                    <Button
+                        Click="OnFormatBoldClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="粗體"
+                        ToolTipService.ToolTip="粗體 (Ctrl+B)">
+                        <FontIcon Glyph="&#xE8DD;" FontSize="13" />
+                    </Button>
+                    <Button
+                        Click="OnFormatItalicClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="斜體"
+                        ToolTipService.ToolTip="斜體 (Ctrl+I)">
+                        <FontIcon Glyph="&#xE8DB;" FontSize="13" />
+                    </Button>
+                    <Button
+                        Click="OnFormatStrikethroughClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="刪除線"
+                        ToolTipService.ToolTip="刪除線 (Ctrl+Shift+X)">
+                        <FontIcon Glyph="&#xEDE0;" FontSize="13" />
+                    </Button>
+                    <Button
+                        Click="OnFormatHighlightClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="螢光標記"
+                        ToolTipService.ToolTip="螢光標記 (Ctrl+Shift+H)">
+                        <FontIcon Glyph="&#xE7E6;" FontSize="13" />
+                    </Button>
+                    <Button
+                        Click="OnFormatCodeClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="行內程式碼"
+                        ToolTipService.ToolTip="行內程式碼">
+                        <FontIcon Glyph="&#xE943;" FontSize="13" />
+                    </Button>
 
-                        <!-- 清單與段落 -->
-                        <Button
-                            Click="OnFormatBulletListClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="項目符號清單"
-                            ToolTipService.ToolTip="項目符號清單">
-                            <FontIcon Glyph="&#xE8FD;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatOrderedListClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="編號清單"
-                            ToolTipService.ToolTip="編號清單">
-                            <TextBlock Text="1." FontWeight="SemiBold" FontSize="12" />
-                        </Button>
-                        <Button
-                            Click="OnFormatTaskClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="待辦清單"
-                            ToolTipService.ToolTip="待辦核取方塊">
-                            <FontIcon Glyph="&#xE73A;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatQuoteClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="引用區塊"
-                            ToolTipService.ToolTip="引用區塊">
-                            <TextBlock Text="❝" FontSize="14" />
-                        </Button>
+                    <Border Style="{StaticResource ToolbarSeparatorStyle}" />
 
-                        <Border Style="{StaticResource ToolbarSeparatorStyle}" />
+                    <!-- 常用清單與引用 -->
+                    <Button
+                        Click="OnFormatBulletListClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="項目符號清單"
+                        ToolTipService.ToolTip="項目符號清單">
+                        <FontIcon Glyph="&#xE8FD;" FontSize="13" />
+                    </Button>
+                    <Button
+                        Click="OnFormatTaskClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="待辦清單"
+                        ToolTipService.ToolTip="待辦核取方塊">
+                        <FontIcon Glyph="&#xE73A;" FontSize="13" />
+                    </Button>
+                    <Button
+                        Click="OnFormatQuoteClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="引用區塊"
+                        ToolTipService.ToolTip="引用區塊">
+                        <FontIcon Glyph="&#xE8F2;" FontSize="13" />
+                    </Button>
 
-                        <!-- 連結、媒體與區塊插入 -->
-                        <Button
-                            Click="OnFormatWikiLinkClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="雙向連結"
-                            ToolTipService.ToolTip="雙向連結 (Ctrl+K)">
-                            <FontIcon Glyph="&#xE71B;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatLinkClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="超連結"
-                            ToolTipService.ToolTip="插入超連結">
-                            <FontIcon Glyph="&#xE774;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatImageClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="插入圖片"
-                            ToolTipService.ToolTip="插入圖片語法">
-                            <FontIcon Glyph="&#xEB9F;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatCodeBlockClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="程式碼區塊"
-                            ToolTipService.ToolTip="插入程式碼區塊">
-                            <TextBlock Text="&lt;/&gt;" FontFamily="Consolas" FontWeight="SemiBold" FontSize="11" />
-                        </Button>
-                        <Button
-                            Click="OnFormatTableClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="插入表格"
-                            ToolTipService.ToolTip="插入 Markdown 表格">
-                            <FontIcon Glyph="&#xE80A;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatHrClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="分隔線"
-                            ToolTipService.ToolTip="插入分隔線">
-                            <FontIcon Glyph="&#xE738;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="數學公式"
-                            ToolTipService.ToolTip="插入數學公式 (KaTeX)">
-                            <TextBlock Text="Σ" FontWeight="SemiBold" FontSize="14" />
-                            <Button.Flyout>
-                                <MenuFlyout>
-                                    <MenuFlyoutItem Text="行內公式 ($...$)" Click="OnFormatMathInlineClick" />
-                                    <MenuFlyoutItem Text="區塊公式 ($$...$$)" Click="OnFormatMathBlockClick" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
-                        <Button
-                            Click="OnFormatMermaidClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="Mermaid 圖表"
-                            ToolTipService.ToolTip="插入 Mermaid 流程圖">
-                            <FontIcon Glyph="&#xE9D2;" FontSize="14" />
-                        </Button>
-                        <Button
-                            Click="OnFormatCalloutClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="提示區塊"
-                            ToolTipService.ToolTip="插入提示區塊 (Callout)">
-                            <FontIcon Glyph="&#xE946;" FontSize="14" />
-                        </Button>
+                    <Border Style="{StaticResource ToolbarSeparatorStyle}" />
 
-                        <Border Style="{StaticResource ToolbarSeparatorStyle}" />
-
-                        <!-- 筆記內尋找與取代 -->
-                        <Button
-                            Click="OnFormatFindClick"
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="尋找與取代"
-                            ToolTipService.ToolTip="在筆記內尋找與取代 (Ctrl+F)">
-                            <FontIcon Glyph="&#xE721;" FontSize="14" />
-                        </Button>
-
-                        <!-- 更多格式（窄視窗時的溢出選單） -->
-                        <Button
-                            Style="{StaticResource ToolbarIconButtonStyle}"
-                            AutomationProperties.Name="更多格式"
-                            ToolTipService.ToolTip="更多格式與插入選項">
-                            <FontIcon Glyph="&#xE712;" FontSize="14" />
-                            <Button.Flyout>
-                                <MenuFlyout>
-                                    <MenuFlyoutItem Text="復原 (Ctrl+Z)" Click="OnFormatUndoClick" />
-                                    <MenuFlyoutItem Text="重做 (Ctrl+Y)" Click="OnFormatRedoClick" />
-                                    <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem Text="粗體 (Ctrl+B)" Click="OnFormatBoldClick" />
-                                    <MenuFlyoutItem Text="斜體 (Ctrl+I)" Click="OnFormatItalicClick" />
-                                    <MenuFlyoutItem Text="刪除線 (Ctrl+Shift+X)" Click="OnFormatStrikethroughClick" />
-                                    <MenuFlyoutItem Text="螢光標記 (Ctrl+Shift+H)" Click="OnFormatHighlightClick" />
-                                    <MenuFlyoutItem Text="行內程式碼" Click="OnFormatCodeClick" />
-                                    <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem Text="項目符號清單" Click="OnFormatBulletListClick" />
-                                    <MenuFlyoutItem Text="編號清單" Click="OnFormatOrderedListClick" />
-                                    <MenuFlyoutItem Text="待辦清單" Click="OnFormatTaskClick" />
-                                    <MenuFlyoutItem Text="引用區塊" Click="OnFormatQuoteClick" />
-                                    <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem Text="雙向連結 (Ctrl+K)" Click="OnFormatWikiLinkClick" />
-                                    <MenuFlyoutItem Text="超連結" Click="OnFormatLinkClick" />
-                                    <MenuFlyoutItem Text="插入圖片" Click="OnFormatImageClick" />
-                                    <MenuFlyoutItem Text="程式碼區塊" Click="OnFormatCodeBlockClick" />
-                                    <MenuFlyoutItem Text="插入表格" Click="OnFormatTableClick" />
-                                    <MenuFlyoutItem Text="分隔線" Click="OnFormatHrClick" />
-                                    <MenuFlyoutItem Text="行內公式" Click="OnFormatMathInlineClick" />
-                                    <MenuFlyoutItem Text="區塊公式" Click="OnFormatMathBlockClick" />
-                                    <MenuFlyoutItem Text="Mermaid 圖表" Click="OnFormatMermaidClick" />
-                                    <MenuFlyoutItem Text="提示區塊 (Callout)" Click="OnFormatCalloutClick" />
-                                    <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem Text="尋找與取代 (Ctrl+F)" Click="OnFormatFindClick" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
+                    <!-- 統一「插入」下拉選單 -->
+                    <Button
+                        Style="{StaticResource ToolbarPillButtonStyle}"
+                        AutomationProperties.Name="插入元素"
+                        ToolTipService.ToolTip="插入連結、程式碼區塊、表格、Callout、公式或圖表（亦可輸入 / 開啟指令）">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE710;" FontSize="12" />
+                            <TextBlock Text="插入" FontSize="12" VerticalAlignment="Center" />
+                            <FontIcon Glyph="&#xE70D;" FontSize="9" />
+                        </StackPanel>
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="雙向連結 (Ctrl+K)" Click="OnFormatWikiLinkClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71B;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="超連結" Click="OnFormatLinkClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="圖片" Click="OnFormatImageClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="編號清單" Click="OnFormatOrderedListClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8FD;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem Text="程式碼區塊" Click="OnFormatCodeBlockClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE943;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="Markdown 表格" Click="OnFormatTableClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE80A;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="提示區塊 (Callout)" Click="OnFormatCalloutClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="分隔線" Click="OnFormatHrClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE738;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem Text="行內公式 ($...$)" Click="OnFormatMathInlineClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EF;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="區塊公式 ($$...$$)" Click="OnFormatMathBlockClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8EF;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="Mermaid 流程圖" Click="OnFormatMermaidClick">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D2;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
                 </controls:WrapPanel>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                <!-- 右側操作 + 分段檢視模式切換 -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <Button
+                        Click="OnFormatFindClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="尋找與取代"
+                        ToolTipService.ToolTip="在筆記內尋找與取代 (Ctrl+F)">
+                        <FontIcon Glyph="&#xE721;" FontSize="13" />
+                    </Button>
                     <Button
                         x:Name="BookmarkButton"
                         Click="OnBookmarkToggleClick"
                         Style="{StaticResource ToolbarIconButtonStyle}"
                         AutomationProperties.Name="加入或移除書籤"
                         ToolTipService.ToolTip="加入或移除書籤">
-                        <FontIcon x:Name="BookmarkIcon" Glyph="&#xE734;" FontSize="14" />
+                        <FontIcon x:Name="BookmarkIcon" Glyph="&#xE734;" FontSize="13" />
                     </Button>
                     <Button
                         x:Name="PropertiesToggleButton"
@@ -271,14 +210,14 @@
                         Style="{StaticResource ToolbarIconButtonStyle}"
                         AutomationProperties.Name="筆記屬性 (YAML Frontmatter)"
                         ToolTipService.ToolTip="顯示或隱藏筆記屬性 (YAML Frontmatter)">
-                        <FontIcon Glyph="&#xE8A1;" FontSize="14" />
+                        <FontIcon Glyph="&#xE8A1;" FontSize="13" />
                     </Button>
                     <Button
                         x:Name="ExportButton"
                         Style="{StaticResource ToolbarIconButtonStyle}"
                         AutomationProperties.Name="匯出與列印"
                         ToolTipService.ToolTip="匯出為 PDF / HTML 或列印">
-                        <FontIcon Glyph="&#xEDE1;" FontSize="14" />
+                        <FontIcon Glyph="&#xEDE1;" FontSize="13" />
                         <Button.Flyout>
                             <MenuFlyout>
                                 <MenuFlyoutItem Text="匯出為 PDF…" Click="OnExportPdfClick" />
@@ -288,13 +227,101 @@
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>
+
+                    <Border Style="{StaticResource ToolbarSeparatorStyle}" />
+
+                    <!-- 三段膠囊檢視模式切換 -->
+                    <Border
+                        Padding="2"
+                        CornerRadius="7"
+                        Background="{ThemeResource AppCardBackgroundBrush}"
+                        BorderBrush="{ThemeResource AppBorderBrush}"
+                        BorderThickness="1"
+                        VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <Button
+                                x:Name="ModeLiveButton"
+                                Click="OnSelectLiveModeClick"
+                                Style="{StaticResource ActiveModeSegmentButtonStyle}"
+                                AutomationProperties.Name="即時預覽模式"
+                                ToolTipService.ToolTip="即時預覽 (所見即所得)">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE70F;" FontSize="11" />
+                                    <TextBlock Text="即時" FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="ModeSourceButton"
+                                Click="OnSelectSourceModeClick"
+                                Style="{StaticResource ModeSegmentButtonStyle}"
+                                AutomationProperties.Name="原始碼模式"
+                                ToolTipService.ToolTip="原始碼編輯模式">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE943;" FontSize="11" />
+                                    <TextBlock Text="原始碼" FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="ModeReadingButton"
+                                Click="OnSelectReadingModeClick"
+                                Style="{StaticResource ModeSegmentButtonStyle}"
+                                AutomationProperties.Name="閱讀模式"
+                                ToolTipService.ToolTip="純閱讀檢視模式">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <FontIcon Glyph="&#xE736;" FontSize="11" />
+                                    <TextBlock Text="閱讀" FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 檔案路徑麵包屑列 -->
+        <Border
+            x:Name="BreadcrumbBar"
+            Grid.Row="1"
+            Visibility="Collapsed"
+            Padding="10,3"
+            Background="{ThemeResource AppSurfaceBackgroundBrush}"
+            BorderBrush="{ThemeResource AppBorderBrush}"
+            BorderThickness="0,0,0,1">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ScrollViewer
+                    Grid.Column="0"
+                    HorizontalScrollMode="Auto"
+                    HorizontalScrollBarVisibility="Hidden"
+                    VerticalScrollMode="Disabled"
+                    VerticalScrollBarVisibility="Disabled">
+                    <StackPanel
+                        x:Name="BreadcrumbPanel"
+                        Orientation="Horizontal"
+                        Spacing="2"
+                        VerticalAlignment="Center" />
+                </ScrollViewer>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                     <Button
-                        x:Name="ViewModeCycleButton"
-                        Click="OnCycleViewModeClick"
-                        Style="{StaticResource ToolbarIconButtonStyle}"
-                        AutomationProperties.Name="切換檢視模式（目前：即時預覽）"
-                        ToolTipService.ToolTip="目前：即時預覽（點擊切換至閱讀模式）">
-                        <FontIcon x:Name="ViewModeIcon" Glyph="&#xE70F;" FontSize="14" />
+                        x:Name="CopyPathButton"
+                        Click="OnCopyPathClick"
+                        Style="{StaticResource BreadcrumbIconButtonStyle}"
+                        AutomationProperties.Name="複製完整路徑"
+                        ToolTipService.ToolTip="複製完整路徑">
+                        <FontIcon x:Name="CopyPathIcon" Glyph="&#xE8C8;" FontSize="12" />
+                    </Button>
+                    <Button
+                        x:Name="RevealInExplorerButton"
+                        Click="OnRevealInExplorerClick"
+                        Style="{StaticResource BreadcrumbIconButtonStyle}"
+                        AutomationProperties.Name="在檔案總管中顯示"
+                        ToolTipService.ToolTip="在檔案總管中顯示">
+                        <FontIcon Glyph="&#xE838;" FontSize="12" />
                     </Button>
                 </StackPanel>
             </Grid>
@@ -303,7 +330,7 @@
         <!-- YAML Frontmatter 視覺化屬性編輯區 -->
         <Border
             x:Name="FrontmatterPanel"
-            Grid.Row="1"
+            Grid.Row="2"
             Visibility="Collapsed"
             Padding="14,10"
             Background="{ThemeResource AppCardBackgroundBrush}"
@@ -345,7 +372,7 @@
         <!-- WebView2 所見即所得編輯器 -->
         <WebView2
             x:Name="EditorWebView"
-            Grid.Row="2"
+            Grid.Row="3"
             DefaultBackgroundColor="Transparent" />
     </Grid>
 </UserControl>

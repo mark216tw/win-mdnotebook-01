@@ -65,6 +65,11 @@
         <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
 
+    <Style x:Key="ActiveRibbonIconButtonStyle" TargetType="Button" BasedOn="{StaticResource RibbonIconButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource AppSelectedBackgroundBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource AppAccentBrush}" />
+    </Style>
+
     <!-- 精簡工具列按鈕 -->
     <Style x:Key="ToolbarIconButtonStyle" TargetType="Button">
         <Setter Property="Width" Value="32" />
@@ -76,12 +81,72 @@
         <Setter Property="Foreground" Value="{ThemeResource AppTextSecondaryBrush}" />
     </Style>
 
+    <Style x:Key="ActiveToolbarIconButtonStyle" TargetType="Button" BasedOn="{StaticResource ToolbarIconButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource AppSelectedBackgroundBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource AppAccentBrush}" />
+    </Style>
+
     <!-- 工具列垂直分隔線 -->
     <Style x:Key="ToolbarSeparatorStyle" TargetType="Border">
         <Setter Property="Width" Value="1" />
-        <Setter Property="Height" Value="18" />
+        <Setter Property="Height" Value="16" />
         <Setter Property="Margin" Value="4,0" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Background" Value="{ThemeResource AppBorderBrush}" />
+    </Style>
+
+    <!-- 工具列膠囊下拉按鈕（標題 / 插入） -->
+    <Style x:Key="ToolbarPillButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+        <Setter Property="Foreground" Value="{ThemeResource AppTextSecondaryBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <!-- 檢視模式分段切換鈕 -->
+    <Style x:Key="ModeSegmentButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Foreground" Value="{ThemeResource AppTextSecondaryBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <Style x:Key="ActiveModeSegmentButtonStyle" TargetType="Button" BasedOn="{StaticResource ModeSegmentButtonStyle}">
+        <Setter Property="Background" Value="{ThemeResource AppSelectedBackgroundBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource AppAccentBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!-- 麵包屑路徑按鈕 -->
+    <Style x:Key="BreadcrumbSegmentButtonStyle" TargetType="Button">
+        <Setter Property="Height" Value="22" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Padding" Value="6,0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Foreground" Value="{ThemeResource AppTextMutedBrush}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSizeCaption}" />
+    </Style>
+
+    <!-- 麵包屑精簡圖示按鈕 -->
+    <Style x:Key="BreadcrumbIconButtonStyle" TargetType="Button">
+        <Setter Property="Width" Value="24" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Foreground" Value="{ThemeResource AppTextMutedBrush}" />
     </Style>
 </ResourceDictionary>

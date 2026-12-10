@@ -141,7 +141,7 @@ public sealed partial class MainWindow
 
         PaletteSearchBox.Text = string.Empty;
         PaletteHintText.Text = notesMode
-            ? ResourceHelper.GetString("Palette_HintNotes", "↑↓ 選擇 · Enter 開啟或建立 · Esc 取消")
+            ? "↑↓ 選擇 · Enter 開啟或建立 · # 跳轉標題 · :行號 · Esc 取消"
             : ResourceHelper.GetString("Palette_HintCommands", "↑↓ 選擇 · Enter 執行 · Esc 取消");
         BuildPaletteItems(string.Empty);
         PaletteOverlay.Visibility = Visibility.Visible;
@@ -217,7 +217,38 @@ public sealed partial class MainWindow
         var trimmed = query.Trim();
         var items = new List<PaletteItemViewModel>();
 
-        if (_paletteIsNotesMode)
+        if (_paletteIsNotesMode && trimmed.StartsWith('#'))
+        {
+            var headingQuery = trimmed[1..].Trim();
+            foreach (var heading in _viewModel.OutlineHeadings)
+            {
+                var score = FuzzyMatcher.Score(headingQuery, heading.Text);
+                if (score >= 0)
+                {
+                    items.Add(new PaletteItemViewModel
+                    {
+                        Title = $"{new string('#', Math.Clamp(heading.Level, 1, 6))} {heading.Text}",
+                        Subtitle = $"第 {heading.LineNumber} 行",
+                        Glyph = "\uE8FD",
+                        JumpLineNumber = heading.LineNumber,
+                    });
+                }
+            }
+        }
+        else if (_paletteIsNotesMode && trimmed.StartsWith(':'))
+        {
+            if (int.TryParse(trimmed[1..].Trim(), out var targetLine) && targetLine > 0)
+            {
+                items.Add(new PaletteItemViewModel
+                {
+                    Title = $"跳轉至第 {targetLine} 行",
+                    Subtitle = _viewModel.ActiveTab?.Title ?? string.Empty,
+                    Glyph = "\uE751",
+                    JumpLineNumber = targetLine,
+                });
+            }
+        }
+        else if (_paletteIsNotesMode)
         {
             var scored = new List<(NoteSummary Note, int Score)>();
             foreach (var note in _viewModel.AllNotes)
@@ -361,6 +392,13 @@ public sealed partial class MainWindow
         _paletteCommands[L("Cmd_Print", "列印目前筆記")] = () => EditorView.PrintAsync();
         _paletteCommands[L("Cmd_Orphans", "清理孤立附件")] = ShowOrphanAttachmentsDialogAsync;
         _paletteCommands[L("Cmd_RefreshVault", "重新整理知識庫與索引")] = () => _viewModel.RefreshVaultAsync();
+        _paletteCommands["切換專注模式 (收合左右側欄)"] = () =>
+        {
+            var anyOpen = _viewModel.IsLeftPaneOpen || _viewModel.IsRightPaneOpen;
+            _viewModel.IsLeftPaneOpen = !anyOpen;
+            _viewModel.IsRightPaneOpen = !anyOpen;
+            return Task.CompletedTask;
+        };
     }
 
     private async Task InvokePaletteSelectionAsync()
@@ -372,7 +410,11 @@ public sealed partial class MainWindow
 
         ClosePalette();
 
-        if (item.Note is not null)
+        if (item.JumpLineNumber is int jumpLine)
+        {
+            _viewModel.RequestScrollToLine(jumpLine);
+        }
+        else if (item.Note is not null)
         {
             await _viewModel.OpenNoteTabAsync(item.Note.RelativePath);
         }

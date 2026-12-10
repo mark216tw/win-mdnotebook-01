@@ -41,8 +41,17 @@ public sealed partial class SettingsPage : UserControl
             SelectComboByTag(DefaultModeCombo, s.DefaultEditorMode.ToString());
             UpdateThemeSwatchSelection(s.ThemePalette);
             AutoSaveToggle.IsOn = s.AutoSaveEnabled;
+            ReadableLineLengthToggle.IsOn = s.ReadableLineLength;
+            SelectComboByTag(FontFamilyCombo, s.EditorFontFamily);
+            if (FontFamilyCombo.SelectedIndex < 0)
+            {
+                FontFamilyCombo.SelectedIndex = 0;
+            }
+
             FontSizeSlider.Value = s.EditorFontSize;
             FontSizeValueText.Text = $"{s.EditorFontSize} px";
+            LineHeightSlider.Value = Math.Clamp(s.EditorLineHeight, 1.3, 2.2);
+            LineHeightValueText.Text = $"{s.EditorLineHeight:0.0}";
             AttachmentsFolderBox.Text = s.AttachmentsFolder;
             DailyFolderBox.Text = s.DailyNotesFolder;
             DailyFormatBox.Text = s.DailyNoteDateFormat;
@@ -227,6 +236,48 @@ public sealed partial class SettingsPage : UserControl
         _viewModel.SettingsService.Current.EditorFontSize = size;
         EditorSettingsChanged?.Invoke(this, EventArgs.Empty);
         await _viewModel.SettingsService.SaveAsync();
+    }
+
+    private async void OnLineHeightChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_isBinding || _viewModel is null)
+        {
+            return;
+        }
+
+        var lineHeight = Math.Round(e.NewValue, 1);
+        LineHeightValueText.Text = $"{lineHeight:0.0}";
+        _viewModel.SettingsService.Current.EditorLineHeight = lineHeight;
+        EditorSettingsChanged?.Invoke(this, EventArgs.Empty);
+        await _viewModel.SettingsService.SaveAsync();
+    }
+
+    private async void OnReadableLineLengthToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isBinding || _viewModel is null)
+        {
+            return;
+        }
+
+        _viewModel.SettingsService.Current.ReadableLineLength = ReadableLineLengthToggle.IsOn;
+        EditorSettingsChanged?.Invoke(this, EventArgs.Empty);
+        await _viewModel.SettingsService.SaveAsync();
+    }
+
+    private async void OnFontFamilyChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isBinding || _viewModel is null)
+        {
+            return;
+        }
+
+        if (FontFamilyCombo.SelectedItem is ComboBoxItem { Tag: string fontFamily } &&
+            !string.IsNullOrWhiteSpace(fontFamily))
+        {
+            _viewModel.SettingsService.Current.EditorFontFamily = fontFamily;
+            EditorSettingsChanged?.Invoke(this, EventArgs.Empty);
+            await _viewModel.SettingsService.SaveAsync();
+        }
     }
 
     private async void OnTextSettingsLostFocus(object sender, RoutedEventArgs e)

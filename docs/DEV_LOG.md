@@ -4,6 +4,116 @@
 
 ---
 
+## 2026-12-11 - v1.5.4
+
+### 目標
+修正關閉或切換編輯器頁籤時，左側檔案總管的選取／勾選狀態錯亂且未即時同步的問題。
+
+### 變更
+- `Views/MainWindow.xaml`、`Views/MainWindow.xaml.cs`：
+  - `VaultTreeView` 預設改為 `SelectionMode="Single"`，並於檔案總管標題列新增「批次選取」切換按鈕（`FileTreeMultiSelectButton`）控制是否進入 `Multiple` 多選模式；批次選取模式下點擊不開啟頁籤，右鍵批次移動／刪除改讀 `VaultTreeView.SelectedItems`。
+  - `RevealActiveNoteInTreeAsync` 改以 `ItemsSource` 對應的 `VaultTreeView.SelectedItem` 與 `ContainerFromItem` 定位並加上 `_treeRevealVersion` 防競態；當所有頁籤關閉或切換至非筆記頁籤時即時清除選取；知識庫刷新完成後同步回目前筆記。
+  - `CloseTabAsync` 改為先更新 `_viewModel.ActiveTab` 再移除頁籤，避免移除過程觸發舊頁籤回寫檔案樹選取。
+
+### 問題與解法
+- `VaultTreeView` 以 `ItemsSource` 繫結且常駐 `SelectionMode="Multiple"`，導致每次點擊開檔都會切換核取方塊，且原 `RevealActiveNoteInTreeAsync`／右鍵選單存取的 `RootNodes`／`SelectedNode`／`SelectedNodes` 在 `ItemsSource` 模式下皆為空，無法同步或清除選取 → 改回預設 `Single` 單選並搭配獨立批次選取開關，全面改用 `SelectedItem`／`SelectedItems`／`ContainerFromItem`。
+
+### 待辦
+- 無。
+
+## 2026-12-11 - v1.5.3
+
+### 目標
+讓使用者在編輯筆記時可一眼辨識檔案所在目錄，並快速定位或開啟實體路徑。
+
+### 變更
+- `Views/Controls/MarkdownEditorView.xaml(.cs)`、`Styles/SharedStyles.xaml`：
+  - 於編輯器工具列下方新增檔案路徑麵包屑列（顯示 `知識庫 / 子資料夾 / 檔名.md`），點擊資料夾區段可展開並定位至左側檔案樹；右側附上「複製完整路徑」與「在檔案總管中顯示」按鈕。
+- `Views/MainWindow.xaml(.cs)`、`Strings/zh-Hant/Resources.resw`：
+  - 頁籤（`TabViewItem`）與分割視窗標題加入路徑 ToolTip，並在頁籤右鍵選單新增「在檔案樹中定位」、「在檔案總管中顯示」、「複製相對路徑」、「複製完整路徑」。
+  - 底部狀態列顯示目前筆記的相對路徑，點擊即可複製完整路徑；知識庫名稱亦加上完整資料夾路徑 ToolTip；筆記重新命名或移動時即時同步更新所有路徑顯示。
+
+### 問題與解法
+- `ThemeService` 切換主題時係透過置換 `ThemeDictionaries` 並切換 `RequestedTheme` 觸發刷新，動態建立的麵包屑文字若直接指派 `Application.Current.Resources` 筆刷實例將無法跟隨主題更新 → 改以具 `{ThemeResource ...}` 的 `Style`（`BreadcrumbSegmentButtonStyle`、`MutedCaptionTextStyle`、`BodyTextStyle`）套用。
+
+### 待辦
+- 無。
+
+## 2026-12-11 - v1.5.2
+
+### 目標
+修正即時預覽（Live Preview）模式中部分文字點擊位置向上偏移的問題。
+
+### 變更
+- `Assets/Web/editor.css`：
+  - 移除 `.cm-line` 裝飾樣式（`.md-h1`、`.md-h2`、`.md-codeblock-start`、`.md-codeblock-end`、`.md-frontmatter-end`）上的垂直 `margin-top`／`margin-bottom`，並為 `.cm-line` 明確設為 `margin: 0`。
+  - `.md-h1`、`.md-h2` 改以 `padding-bottom` 搭配 `::after` 偽元素繪製底線，保留底線下方留白同時維持 `.cm-line` 的 `getBoundingClientRect().height` 與實際版面一致。
+
+### 問題與解法
+- CodeMirror 6 的 `measureVisibleLineHeights()` 只讀取各 `.cm-line` 的 `getBoundingClientRect().height`（不含 CSS `margin`），導致有 `margin-top`／`margin-bottom` 的標題、程式碼區塊、Frontmatter 會讓後續行的實際視覺位置逐段下移，而 `HeightMap` 記錄的 Y 座標偏高，使 `posAtCoords()` 命中偏下、必須點擊文字上方才能選取 → 全面移除 `.cm-line` 的垂直外距，改用 `padding`（與 `::after` 底線）承擔留白。
+
+### 待辦
+- 無。
+
+## 2026-12-11 - v1.5.1
+
+### 目標
+修正即時預覽（Live Preview）模式點擊有樣式文字時偶發自動選取並彈出浮動選單的問題。
+
+### 變更
+- `web-editor/src/editor.js`（並重新打包 `Assets/Web/editor.bundle.js`）：
+  - 新增 `isPointerDown` 旗標與 `refreshLiveDecorationsEffect`，透過 `EditorView.domEventObservers` 在左鍵 `mousedown` 時暫停因 `selectionSet` 觸發的 Live Preview 語法展開（`liveInlinePlugin`、`liveBlockField`），並於 `window` 的 `mouseup`／`blur`／`dragend` 才統一刷新裝飾與更新浮動選字工具列。
+  - `updateSelectionToolbar` 在 `isPointerDown` 期間保持隱藏，避免拖曳選字中途工具列閃現。
+
+### 問題與解法
+- 點擊粗體／斜體／行內程式碼／標題等隱藏語法區段時，CodeMirror 6 在 `mousedown` 立即變更選取，`liveInlinePlugin` 同步展開前導語法符號（如 `**`、`# `）導致文字右移；此時滑鼠只要在 `mouseup` 前微幅晃動 1px，`MouseSelection.move` 以位移後的座標重算游標位置，便會與原始 `start.pos` 產生非空選取並觸發浮動工具列 → 改為在指標按下期間凍結由選取觸發的裝飾切換，待 `mouseup`（CodeMirror `MouseSelection` 結束後）才展開語法並評估是否顯示浮動工具列。
+
+### 待辦
+- 無。
+
+## 2026-12-11 - v1.5.0
+
+### 目標
+全面優化 Markdown 編輯器視覺質感與寫作體驗（排版、Live Preview 卡片元件、語法高亮、浮動選字工具列與精簡 WinUI 工具列）。
+
+### 變更
+- `Assets/Web/editor.css`、`Assets/Web/editor.html`、`web-editor/src/editor.js`：
+  - 重整標題階層（H1/H2 底線與呼吸間距）、段落字距、細緻捲軸與亮／暗雙套自適應程式碼語法配色（`--syn-*`），編輯時淡化 Markdown 語法符號（`#`、`**`、`>`、`` ` ``）。
+  - 升級 Live Preview 區塊渲染：程式碼區塊補上圓角邊框、語言角標與一鍵複製按鈕；新增 Callout 卡片（`> [!NOTE]` 等 12 種樣式）與 GFM 表格即時渲染 Widget（點擊即可編輯原始碼）；Frontmatter 改為圓角卡片外框。
+  - 補齊 Live Preview 行內元素：`*斜體*`、`[文字](URL)` 外部連結點擊開啟、引用區塊隱藏前導 `>`、無序清單項目符號圓點視覺化（`•`／`◦`）。
+  - 新增選取文字浮動格式化工具列（Bubble Menu），並將 `Ctrl+F` 搜尋列改為右上角浮動卡片、美化自動補全選單分類圖示。
+  - 閱讀模式與匯出 HTML 同步支援 Callout 卡片、程式碼語言角標與圓角斑馬紋表格。
+- `Views/Controls/MarkdownEditorView.xaml(.cs)`、`Styles/SharedStyles.xaml`：
+  - 精簡頂部工具列並統一 Fluent 圖示，將次要插入項收斂至「插入」下拉選單，右側改為三段膠囊檢視模式切換器（即時／原始碼／閱讀）。
+  - 處理 WebView2 `openExternalLink` 訊息，以系統預設瀏覽器安全開啟 `http`/`https` 連結。
+
+### 問題與解法
+- `build.mjs` 以相對路徑解析輸出目錄，直接從專案根目錄執行 `node web-editor/build.mjs` 會指向上層路徑 → 改以 `npm --prefix web-editor run build` 執行。
+
+### 待辦
+- 後續可視需求加入程式碼區塊行號開關或表格欄位視覺化增刪操作。
+
+## 2026-12-10 - v1.4.0
+
+### 目標
+執行介面視覺回饋、閱讀排版、編輯器微交互與快速導覽優化。
+
+### 變更
+- `Helpers/UiFormatHelper.cs`、`Views/MainWindow.xaml(.cs)`：大綱面板依 `HeadingItem.Level` 套用階層縮排、字重與層級透明度；狀態列模式文字改為可點擊切換按鈕；新增側欄與專注模式快捷鍵（`Ctrl+\`、`Ctrl+Shift+\`、`Ctrl+Shift+Z`）。
+- `App.xaml.cs`：補上 `UnhandledException` 紀錄，未處理例外寫入 `%AppData%/MDNotebook/logs`。
+- `Styles/SharedStyles.xaml`、`Views/MainWindow.xaml.cs`：新增 `ActiveRibbonIconButtonStyle` 與 `ActiveToolbarIconButtonStyle`，左右側欄按鈕顯示作用中狀態。
+- `Core/Models/AppSettings.cs`、`Views/Pages/SettingsPage.xaml(.cs)`、`Views/Controls/MarkdownEditorView.xaml(.cs)`：新增「可讀行寬限制（780px 置中）」開關，外露編輯器字型與行高設定，修正設定頁窄視窗固定寬度裁切；閱讀模式自動隱藏格式化工具列並移除重複溢出選單。
+- `web-editor/src/editor.js`、`Assets/Web/editor.css`：支援可讀行寬樣式、未建立 `[[WikiLink]]` 虛線淡色區分、選取文字貼上 URL 自動包成 `[文字](URL)`、拖放本機圖片儲存至附件、`/` 斜線指令選單，以及閱讀模式程式碼區塊一鍵複製按鈕（匯出 HTML／列印時自動排除）。
+- `ViewModels/PaletteItemViewModel.cs`、`Views/MainWindow.Dialogs.cs`：快速切換器（`Ctrl+O`）新增 `#` 跳轉目前筆記標題、`:行號` 跳轉行數；指令面板加入專注模式切換。
+
+### 問題與解法
+- `MainWindow.xaml` 的 `KeyboardAccelerator` 寫 `Key="220"` 在執行期觸發 `XamlParseException` (`0x802B000A`) 導致啟動閃退 → 改於 `MainWindow.xaml.cs` 以 `(VirtualKey)220` 程式動態註冊 `Ctrl+\` 與 `Ctrl+Shift+\`。
+- 設定頁原本以 `Width="720"` 寫死造成窄視窗裁切 → 改為 `HorizontalAlignment="Stretch"` 搭配 `MaxWidth="760"`。
+- 閱讀模式程式碼區塊複製按鈕若直接匯出 HTML 會殘留無效按鈕 → 於 `prepareExportHtml` 複製節點時移除 `.code-copy-btn`，並於 `@media print` 隱藏。
+
+### 待辦
+- 後續可再評估 WikiLink Hover 預覽卡片與全庫未完成待辦彙總面板。
+
 ## 2026-12-10 - v1.3.2
 
 ### 目標

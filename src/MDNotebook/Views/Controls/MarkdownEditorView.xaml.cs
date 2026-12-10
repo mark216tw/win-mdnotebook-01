@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
+using Windows.System;
 
 namespace Com.MdNotebook.App.Views.Controls;
 
@@ -51,6 +52,9 @@ public sealed partial class MarkdownEditorView : UserControl
     public event EventHandler? ExportHtmlRequested;
     public event EventHandler? PrintRequested;
     public event EventHandler<EditorCursorStats>? CursorStatsChanged;
+    public event EventHandler<string?>? FolderSegmentClicked;
+    public event EventHandler? RevealInExplorerRequested;
+    public event EventHandler? CopyPathRequested;
 
     public MarkdownEditorView()
     {
@@ -170,6 +174,104 @@ public sealed partial class MarkdownEditorView : UserControl
         AutomationProperties.SetName(BookmarkButton, tip);
     }
 
+    public void SetFilePath(string? vaultName, string? relativePath, string? fullPath)
+    {
+        BreadcrumbPanel.Children.Clear();
+        if (string.IsNullOrEmpty(relativePath))
+        {
+            BreadcrumbBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        BreadcrumbBar.Visibility = Visibility.Visible;
+        var segmentStyle = Application.Current.Resources["BreadcrumbSegmentButtonStyle"] as Style;
+        var mutedStyle = Application.Current.Resources["MutedCaptionTextStyle"] as Style;
+        var bodyStyle = Application.Current.Resources["BodyTextStyle"] as Style;
+
+        if (!string.IsNullOrEmpty(vaultName))
+        {
+            var rootContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            rootContent.Children.Add(new FontIcon { Glyph = "\uE8B7", FontSize = 11 });
+            rootContent.Children.Add(new TextBlock { Text = vaultName, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+
+            var rootBtn = new Button
+            {
+                Content = rootContent,
+                Style = segmentStyle,
+            };
+            ToolTipService.SetToolTip(rootBtn, fullPath is not null ? Path.GetDirectoryName(fullPath) ?? vaultName : vaultName);
+            AutomationProperties.SetName(rootBtn, vaultName);
+            rootBtn.Click += (_, _) => FolderSegmentClicked?.Invoke(this, null);
+            BreadcrumbPanel.Children.Add(rootBtn);
+        }
+
+        var segments = relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var prefix = string.Empty;
+        for (var i = 0; i < segments.Length; i++)
+        {
+            if (BreadcrumbPanel.Children.Count > 0)
+            {
+                BreadcrumbPanel.Children.Add(new TextBlock
+                {
+                    Text = "/",
+                    Style = mutedStyle,
+                    Margin = new Thickness(2, 0, 2, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+
+            var segment = segments[i];
+            var isLast = i == segments.Length - 1;
+            if (isLast)
+            {
+                var fileText = new TextBlock
+                {
+                    Text = segment,
+                    Style = bodyStyle,
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Padding = new Thickness(4, 0, 4, 0),
+                };
+                ToolTipService.SetToolTip(fileText, fullPath ?? relativePath);
+                BreadcrumbPanel.Children.Add(fileText);
+            }
+            else
+            {
+                prefix = prefix.Length == 0 ? segment : prefix + "/" + segment;
+                var folderPath = prefix;
+                var folderBtn = new Button
+                {
+                    Content = segment,
+                    Style = segmentStyle,
+                };
+                ToolTipService.SetToolTip(folderBtn, folderPath);
+                AutomationProperties.SetName(folderBtn, folderPath);
+                folderBtn.Click += (_, _) => FolderSegmentClicked?.Invoke(this, folderPath);
+                BreadcrumbPanel.Children.Add(folderBtn);
+            }
+        }
+
+        var copyTip = ResourceHelper.GetString("Action_CopyFullPath", "複製完整路徑");
+        ToolTipService.SetToolTip(CopyPathButton, fullPath is not null ? $"{copyTip}\n{fullPath}" : copyTip);
+        AutomationProperties.SetName(CopyPathButton, copyTip);
+
+        var revealTip = ResourceHelper.GetString("Action_RevealInExplorer", "在檔案總管中顯示");
+        ToolTipService.SetToolTip(RevealInExplorerButton, revealTip);
+        AutomationProperties.SetName(RevealInExplorerButton, revealTip);
+    }
+
+    private async void OnCopyPathClick(object sender, RoutedEventArgs e)
+    {
+        CopyPathRequested?.Invoke(this, EventArgs.Empty);
+        CopyPathIcon.Glyph = "\uE73E";
+        await Task.Delay(1500);
+        CopyPathIcon.Glyph = "\uE8C8";
+    }
+
+    private void OnRevealInExplorerClick(object sender, RoutedEventArgs e) =>
+        RevealInExplorerRequested?.Invoke(this, EventArgs.Empty);
+
     public async Task<string?> GetStandaloneHtmlAsync(string title)
     {
         if (!_isReady || EditorWebView.CoreWebView2 is null)
@@ -269,6 +371,7 @@ public sealed partial class MarkdownEditorView : UserControl
                 fontFamily = settings.EditorFontFamily,
                 fontSize = settings.EditorFontSize,
                 lineHeight = settings.EditorLineHeight,
+                readableLineLength = settings.ReadableLineLength,
             });
         }
     }
@@ -370,6 +473,19 @@ public sealed partial class MarkdownEditorView : UserControl
 
                     break;
 
+                case "openExternalLink":
+                    {
+                        var url = root.TryGetProperty("url", out var urlProp) ? urlProp.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(url) &&
+                            Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+                            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                        {
+                            _ = Launcher.LaunchUriAsync(uri);
+                        }
+
+                        break;
+                    }
+
                 case "saveRequested":
                     SaveRequested?.Invoke(this, EventArgs.Empty);
                     break;
@@ -449,29 +565,28 @@ public sealed partial class MarkdownEditorView : UserControl
 
     private void UpdateModeButtonVisuals()
     {
-        var liveName = ResourceHelper.GetString("Mode_LivePreview", "即時預覽");
-        var readingName = ResourceHelper.GetString("Mode_Reading", "閱讀模式");
-        var sourceName = ResourceHelper.GetString("Mode_Source", "原始碼");
+        var activeStyle = Application.Current.Resources["ActiveModeSegmentButtonStyle"] as Style;
+        var normalStyle = Application.Current.Resources["ModeSegmentButtonStyle"] as Style;
 
-        var (glyph, currentName, nextName) = _currentMode switch
-        {
-            EditorViewMode.Reading => ("\uE736", readingName, sourceName),
-            EditorViewMode.Source => ("\uE943", sourceName, liveName),
-            _ => ("\uE70F", liveName, readingName),
-        };
+        ModeLiveButton.Style = _currentMode == EditorViewMode.LivePreview ? activeStyle : normalStyle;
+        ModeSourceButton.Style = _currentMode == EditorViewMode.Source ? activeStyle : normalStyle;
+        ModeReadingButton.Style = _currentMode == EditorViewMode.Reading ? activeStyle : normalStyle;
 
-        ViewModeIcon.Glyph = glyph;
-        ToolTipService.SetToolTip(ViewModeCycleButton, $"目前：{currentName}（點擊切換至{nextName}）");
-        AutomationProperties.SetName(ViewModeCycleButton, $"切換檢視模式（目前：{currentName}）");
+        FormatToolbarPanel.Visibility = _currentMode == EditorViewMode.Reading
+            ? Visibility.Collapsed
+            : Visibility.Visible;
     }
 
-    private static EditorViewMode GetNextMode(EditorViewMode mode) =>
-        mode switch
+    private void SelectViewMode(EditorViewMode mode)
+    {
+        if (_currentMode == mode)
         {
-            EditorViewMode.LivePreview => EditorViewMode.Reading,
-            EditorViewMode.Reading => EditorViewMode.Source,
-            _ => EditorViewMode.LivePreview,
-        };
+            return;
+        }
+
+        SetMode(mode);
+        ViewModeChanged?.Invoke(this, mode);
+    }
 
     private static string ModeToString(EditorViewMode mode) =>
         mode switch
@@ -510,12 +625,9 @@ public sealed partial class MarkdownEditorView : UserControl
     private void OnFormatCalloutClick(object sender, RoutedEventArgs e) => SendFormatAction("callout");
     private void OnFormatFindClick(object sender, RoutedEventArgs e) => SendFormatAction("find");
 
-    private void OnCycleViewModeClick(object sender, RoutedEventArgs e)
-    {
-        var nextMode = GetNextMode(_currentMode);
-        SetMode(nextMode);
-        ViewModeChanged?.Invoke(this, nextMode);
-    }
+    private void OnSelectLiveModeClick(object sender, RoutedEventArgs e) => SelectViewMode(EditorViewMode.LivePreview);
+    private void OnSelectSourceModeClick(object sender, RoutedEventArgs e) => SelectViewMode(EditorViewMode.Source);
+    private void OnSelectReadingModeClick(object sender, RoutedEventArgs e) => SelectViewMode(EditorViewMode.Reading);
 
     private void OnBookmarkToggleClick(object sender, RoutedEventArgs e) => BookmarkToggled?.Invoke(this, EventArgs.Empty);
     private void OnExportPdfClick(object sender, RoutedEventArgs e) => ExportPdfRequested?.Invoke(this, EventArgs.Empty);

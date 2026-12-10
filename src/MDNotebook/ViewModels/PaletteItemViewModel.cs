@@ -16,4 +16,6 @@ public sealed class PaletteItemViewModel
     public string? CommandName { get; init; }
 
     public string? CreateNoteName { get; init; }
+
+    public int? JumpLineNumber { get; init; }
 }
