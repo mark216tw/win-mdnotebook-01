@@ -16,6 +16,7 @@
 - 新增 `CONTRIBUTING.md`、`SECURITY.md`。
 - 建立 Git 儲存庫並以 `mark216tw <mark216tw@gmail.com>` 提交。
 - 發佈 `MDNotebook-v1.2.1-win-x64.zip`（.NET 非 Self-Contained、Windows App SDK 自包含、未封裝）。
+- GitHub：`https://github.com/mark216tw/MDNotebook`（Private），Release `v1.2.1` 已上傳 ZIP。
 
 ### 問題與解法
 - 發佈需區分 .NET 與 Windows App SDK 的自包含設定；採 `--self-contained false` 搭配 `WindowsAppSDKSelfContained=true`，目標機器僅需安裝 .NET 10 Desktop Runtime。

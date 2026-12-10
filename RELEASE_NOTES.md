@@ -10,6 +10,13 @@
 - **更完整的獨立 HTML 匯出**：匯出的 HTML 檔案現在會自動內嵌數學公式樣式與本地圖片，在任何瀏覽器開啟皆可完整呈現。
 - **安全性強化**：加強知識庫路徑邊界驗證、閱讀模式 HTML 過濾與 Mermaid 嚴格安全模式。
 
+## 下載
+
+- 檔案：`MDNotebook-v1.2.1-win-x64.zip`
+- 需求：Windows 11 x64、.NET 10 Desktop Runtime
+- 形式：免安裝 ZIP（非 Self-Contained），不含安裝程式
+- 位置：GitHub Releases `v1.2.1`
+
 ---
 
 # MD筆記 v1.2.0 發行說明
