@@ -1,0 +1,26 @@
+namespace Com.MdNotebook.Core.Models;
+
+public sealed class AppSettings
+{
+    public string? CurrentVaultPath { get; set; }
+    public List<string> RecentVaultPaths { get; set; } = [];
+    public DisplayModeOption DisplayMode { get; set; } = DisplayModeOption.System;
+    public ThemePaletteOption ThemePalette { get; set; } = ThemePaletteOption.ClassicBlue;
+    public bool AutoSaveEnabled { get; set; } = true;
+    public int AutoSaveDelaySeconds { get; set; } = 2;
+    public string EditorFontFamily { get; set; } = "Segoe UI, Microsoft JhengHei UI, sans-serif";
+    public int EditorFontSize { get; set; } = 16;
+    public double EditorLineHeight { get; set; } = 1.7;
+    public EditorViewMode DefaultEditorMode { get; set; } = EditorViewMode.LivePreview;
+    public string AttachmentsFolder { get; set; } = "attachments";
+    public string DailyNotesFolder { get; set; } = "Daily";
+    public string DailyNoteDateFormat { get; set; } = "yyyy-MM-dd";
+    public string DailyNoteTemplatePath { get; set; } = string.Empty;
+    public string TemplatesFolder { get; set; } = "Templates";
+    public FileSortOrder FileSortOrder { get; set; } = FileSortOrder.NameAsc;
+    public bool ShowOrphansInGraph { get; set; } = true;
+    public bool ShowUnresolvedInGraph { get; set; } = true;
+    public int LocalGraphDepth { get; set; } = 1;
+    public Dictionary<string, List<string>> BookmarksByVault { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public WindowStateSettings WindowState { get; set; } = new();
+}

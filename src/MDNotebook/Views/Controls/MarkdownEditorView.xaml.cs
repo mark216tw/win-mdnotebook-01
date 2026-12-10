@@ -1,0 +1,631 @@
+using System.Text.Json;
+using Com.MdNotebook.App.Helpers;
+using Com.MdNotebook.Core.Models;
+using Com.MdNotebook.Core.Services;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.Web.WebView2.Core;
+
+namespace Com.MdNotebook.App.Views.Controls;
+
+public sealed partial class MarkdownEditorView : UserControl
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private readonly MarkdownParserService _frontmatterParser;
+    private readonly ILogger<MarkdownEditorView>? _logger;
+    private readonly List<(TextBox KeyBox, TextBox ValueBox, CheckBox IsListCheck)> _frontmatterRowControls = [];
+    private readonly Dictionary<string, TaskCompletionSource<string>> _exportHtmlWaiters = [];
+    private readonly Dictionary<string, TaskCompletionSource<bool>> _printReadyWaiters = [];
+
+    private bool _isReady;
+    private bool _isInitializing;
+    private string? _pendingContent;
+    private string? _pendingDocId;
+    private string _currentContent = string.Empty;
+    private string? _currentDocId;
+    private EditorViewMode _currentMode = EditorViewMode.LivePreview;
+    private string? _mappedVaultPath;
+    private ThemeColorTokens? _pendingTokens;
+    private bool _pendingIsDark;
+    private AppSettings? _pendingSettings;
+    private IReadOnlyList<NoteSummary>? _pendingAutocompleteNotes;
+    private IReadOnlyList<string>? _pendingAutocompleteTags;
+
+    public bool DeferInitialization { get; set; }
+
+    public event EventHandler<string>? ContentChanged;
+    public event EventHandler<(string Target, string? Anchor)>? WikiLinkClicked;
+    public event EventHandler? SaveRequested;
+    public event EventHandler<(string Base64, string Extension)>? ImageSaveRequested;
+    public event EventHandler<EditorViewMode>? ViewModeChanged;
+    public event EventHandler? BookmarkToggled;
+    public event EventHandler? ExportPdfRequested;
+    public event EventHandler? ExportHtmlRequested;
+    public event EventHandler? PrintRequested;
+
+    public MarkdownEditorView()
+    {
+        _frontmatterParser = App.Services.GetRequiredService<MarkdownParserService>();
+        _logger = App.Services.GetService<ILogger<MarkdownEditorView>>();
+        InitializeComponent();
+        UpdateModeButtonVisuals();
+        Loaded += OnLoaded;
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!DeferInitialization)
+        {
+            EnsureInitialized();
+        }
+    }
+
+    public async void EnsureInitialized()
+    {
+        if (_isInitializing || EditorWebView.CoreWebView2 is not null)
+        {
+            return;
+        }
+
+        _isInitializing = true;
+        try
+        {
+            await EditorWebView.EnsureCoreWebView2Async();
+            var core = EditorWebView.CoreWebView2;
+            if (core is null)
+            {
+                _isInitializing = false;
+                return;
+            }
+
+            core.Settings.AreDefaultContextMenusEnabled = true;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+
+            var webAssetsDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Web");
+            core.SetVirtualHostNameToFolderMapping(
+                "appassets.mdnotebook",
+                webAssetsDir,
+                CoreWebView2HostResourceAccessKind.Allow);
+
+            if (!string.IsNullOrEmpty(_mappedVaultPath) && Directory.Exists(_mappedVaultPath))
+            {
+                core.SetVirtualHostNameToFolderMapping(
+                    "vault.mdnotebook",
+                    _mappedVaultPath,
+                    CoreWebView2HostResourceAccessKind.Allow);
+            }
+
+            core.WebMessageReceived += OnWebMessageReceived;
+            EditorWebView.Source = new Uri("https://appassets.mdnotebook/editor.html");
+        }
+        catch (Exception ex)
+        {
+            _isInitializing = false;
+            _logger?.LogError(ex, "初始化編輯器 WebView2 失敗");
+        }
+    }
+
+    public void SetVaultPath(string? vaultPath)
+    {
+        _mappedVaultPath = vaultPath;
+        if (EditorWebView.CoreWebView2 is not null &&
+            !string.IsNullOrEmpty(vaultPath) &&
+            Directory.Exists(vaultPath))
+        {
+            EditorWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "vault.mdnotebook",
+                vaultPath,
+                CoreWebView2HostResourceAccessKind.Allow);
+        }
+    }
+
+    public void LoadDocument(string content, EditorViewMode mode, string? docId = null)
+    {
+        EnsureInitialized();
+        _currentMode = mode;
+        _pendingContent = content;
+        _pendingDocId = docId;
+        _currentContent = content;
+        _currentDocId = docId;
+        UpdateModeButtonVisuals();
+        RebuildFrontmatterUi(content);
+
+        if (_isReady)
+        {
+            PostMessage(new
+            {
+                type = "loadDocument",
+                docId,
+                content,
+                mode = ModeToString(mode),
+            });
+        }
+    }
+
+    public void CloseDocument(string docId)
+    {
+        if (_isReady && !string.IsNullOrEmpty(docId))
+        {
+            PostMessage(new { type = "closeDocument", docId });
+        }
+    }
+
+    public void SetBookmarked(bool isBookmarked)
+    {
+        BookmarkIcon.Glyph = isBookmarked ? "\uE735" : "\uE734";
+        var tip = isBookmarked
+            ? ResourceHelper.GetString("Action_RemoveBookmark", "移除書籤")
+            : ResourceHelper.GetString("Action_AddBookmark", "加入書籤");
+        ToolTipService.SetToolTip(BookmarkButton, tip);
+        AutomationProperties.SetName(BookmarkButton, tip);
+    }
+
+    public async Task<string?> GetStandaloneHtmlAsync(string title)
+    {
+        if (!_isReady || EditorWebView.CoreWebView2 is null)
+        {
+            return null;
+        }
+
+        var requestId = Guid.NewGuid().ToString("N");
+        var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _exportHtmlWaiters[requestId] = tcs;
+
+        PostMessage(new { type = "prepareExportHtml", requestId, title });
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var reg = cts.Token.Register(() => tcs.TrySetCanceled());
+        try
+        {
+            return await tcs.Task;
+        }
+        catch (TaskCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            _exportHtmlWaiters.Remove(requestId);
+        }
+    }
+
+    public async Task<bool> ExportToPdfAsync(string outputPdfPath)
+    {
+        if (!_isReady || EditorWebView.CoreWebView2 is null)
+        {
+            return false;
+        }
+
+        await PrepareForPrintAsync();
+        var printSettings = EditorWebView.CoreWebView2.Environment.CreatePrintSettings();
+        printSettings.ShouldPrintBackgrounds = true;
+        return await EditorWebView.CoreWebView2.PrintToPdfAsync(outputPdfPath, printSettings);
+    }
+
+    public async Task PrintAsync()
+    {
+        if (!_isReady || EditorWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        await PrepareForPrintAsync();
+        EditorWebView.CoreWebView2.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);
+    }
+
+    private async Task PrepareForPrintAsync()
+    {
+        var requestId = Guid.NewGuid().ToString("N");
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _printReadyWaiters[requestId] = tcs;
+
+        PostMessage(new { type = "preparePrint", requestId });
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var reg = cts.Token.Register(() => tcs.TrySetResult(false));
+        try
+        {
+            await tcs.Task;
+        }
+        finally
+        {
+            _printReadyWaiters.Remove(requestId);
+        }
+    }
+
+    public void SetMode(EditorViewMode mode)
+    {
+        _currentMode = mode;
+        UpdateModeButtonVisuals();
+        if (_isReady)
+        {
+            PostMessage(new { type = "setMode", mode = ModeToString(mode) });
+        }
+    }
+
+    public void ApplyTheme(ThemeColorTokens tokens, bool isDark, AppSettings settings)
+    {
+        _pendingTokens = tokens;
+        _pendingIsDark = isDark;
+        _pendingSettings = settings;
+
+        if (_isReady)
+        {
+            PostMessage(new
+            {
+                type = "applyTheme",
+                tokens,
+                isDark,
+                fontFamily = settings.EditorFontFamily,
+                fontSize = settings.EditorFontSize,
+                lineHeight = settings.EditorLineHeight,
+            });
+        }
+    }
+
+    public void UpdateAutocomplete(IEnumerable<NoteSummary> notes, IEnumerable<string> tags)
+    {
+        var noteList = notes as IReadOnlyList<NoteSummary> ?? notes.ToList();
+        var tagList = tags as IReadOnlyList<string> ?? tags.ToList();
+        _pendingAutocompleteNotes = noteList;
+        _pendingAutocompleteTags = tagList;
+
+        if (!_isReady)
+        {
+            return;
+        }
+
+        PostMessage(new
+        {
+            type = "updateAutocomplete",
+            notes = noteList.Select(n => new { name = n.NoteName, path = n.RelativePath, aliases = n.Aliases }),
+            tags = tagList,
+        });
+    }
+
+    public void ScrollToLine(int lineNumber)
+    {
+        if (_isReady)
+        {
+            PostMessage(new { type = "scrollToLine", line = lineNumber });
+        }
+    }
+
+    public void InsertText(string text)
+    {
+        if (_isReady)
+        {
+            PostMessage(new { type = "insertText", text });
+        }
+    }
+
+    private void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(args.WebMessageAsJson);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("type", out var typeProp))
+            {
+                return;
+            }
+
+            switch (typeProp.GetString())
+            {
+                case "editorReady":
+                    _isReady = true;
+                    if (_pendingTokens is not null && _pendingSettings is not null)
+                    {
+                        ApplyTheme(_pendingTokens, _pendingIsDark, _pendingSettings);
+                    }
+
+                    if (_pendingAutocompleteNotes is not null && _pendingAutocompleteTags is not null)
+                    {
+                        UpdateAutocomplete(_pendingAutocompleteNotes, _pendingAutocompleteTags);
+                    }
+
+                    if (_pendingContent is not null)
+                    {
+                        LoadDocument(_pendingContent, _currentMode, _pendingDocId);
+                    }
+
+                    break;
+
+                case "contentChanged":
+                    if (root.TryGetProperty("content", out var contentProp))
+                    {
+                        _currentContent = contentProp.GetString() ?? string.Empty;
+                        ContentChanged?.Invoke(this, _currentContent);
+                    }
+
+                    break;
+
+                case "openWikiLink":
+                    var target = root.TryGetProperty("target", out var tProp) ? tProp.GetString() ?? string.Empty : string.Empty;
+                    var anchor = root.TryGetProperty("anchor", out var aProp) ? aProp.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(target))
+                    {
+                        WikiLinkClicked?.Invoke(this, (target, anchor));
+                    }
+
+                    break;
+
+                case "saveRequested":
+                    SaveRequested?.Invoke(this, EventArgs.Empty);
+                    break;
+
+                case "requestImageSave":
+                    var base64 = root.TryGetProperty("base64", out var bProp) ? bProp.GetString() ?? string.Empty : string.Empty;
+                    var ext = root.TryGetProperty("extension", out var eProp) ? eProp.GetString() ?? "png" : "png";
+                    if (!string.IsNullOrEmpty(base64))
+                    {
+                        ImageSaveRequested?.Invoke(this, (base64, ext));
+                    }
+
+                    break;
+
+                case "exportHtmlReady":
+                {
+                    var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
+                    var html = root.TryGetProperty("html", out var htmlProp) ? htmlProp.GetString() ?? string.Empty : string.Empty;
+                    if (_exportHtmlWaiters.TryGetValue(reqId, out var tcs))
+                    {
+                        tcs.TrySetResult(html);
+                    }
+
+                    break;
+                }
+
+                case "printReady":
+                {
+                    var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
+                    if (_printReadyWaiters.TryGetValue(reqId, out var tcs))
+                    {
+                        tcs.TrySetResult(true);
+                    }
+
+                    break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "處理編輯器 WebMessage 失敗");
+        }
+    }
+
+    private void PostMessage(object payload)
+    {
+        if (EditorWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        var json = JsonSerializer.Serialize(payload, JsonOptions);
+        EditorWebView.CoreWebView2.PostWebMessageAsJson(json);
+    }
+
+    private void SendFormatAction(string action)
+    {
+        if (!_isReady)
+        {
+            return;
+        }
+
+        if (_currentMode == EditorViewMode.Reading)
+        {
+            SetMode(EditorViewMode.LivePreview);
+            ViewModeChanged?.Invoke(this, EditorViewMode.LivePreview);
+        }
+
+        PostMessage(new { type = "formatAction", action });
+    }
+
+    private void UpdateModeButtonVisuals()
+    {
+        var liveName = ResourceHelper.GetString("Mode_LivePreview", "即時預覽");
+        var readingName = ResourceHelper.GetString("Mode_Reading", "閱讀模式");
+        var sourceName = ResourceHelper.GetString("Mode_Source", "原始碼");
+
+        var (glyph, currentName, nextName) = _currentMode switch
+        {
+            EditorViewMode.Reading => ("\uE736", readingName, sourceName),
+            EditorViewMode.Source => ("\uE943", sourceName, liveName),
+            _ => ("\uE70F", liveName, readingName),
+        };
+
+        ViewModeIcon.Glyph = glyph;
+        ToolTipService.SetToolTip(ViewModeCycleButton, $"目前：{currentName}（點擊切換至{nextName}）");
+        AutomationProperties.SetName(ViewModeCycleButton, $"切換檢視模式（目前：{currentName}）");
+    }
+
+    private static EditorViewMode GetNextMode(EditorViewMode mode) =>
+        mode switch
+        {
+            EditorViewMode.LivePreview => EditorViewMode.Reading,
+            EditorViewMode.Reading => EditorViewMode.Source,
+            _ => EditorViewMode.LivePreview,
+        };
+
+    private static string ModeToString(EditorViewMode mode) =>
+        mode switch
+        {
+            EditorViewMode.Reading => "reading",
+            EditorViewMode.Source => "source",
+            _ => "live",
+        };
+
+    private void OnFormatUndoClick(object sender, RoutedEventArgs e) => SendFormatAction("undo");
+    private void OnFormatRedoClick(object sender, RoutedEventArgs e) => SendFormatAction("redo");
+    private void OnFormatH1Click(object sender, RoutedEventArgs e) => SendFormatAction("h1");
+    private void OnFormatH2Click(object sender, RoutedEventArgs e) => SendFormatAction("h2");
+    private void OnFormatH3Click(object sender, RoutedEventArgs e) => SendFormatAction("h3");
+    private void OnFormatH4Click(object sender, RoutedEventArgs e) => SendFormatAction("h4");
+    private void OnFormatH5Click(object sender, RoutedEventArgs e) => SendFormatAction("h5");
+    private void OnFormatH6Click(object sender, RoutedEventArgs e) => SendFormatAction("h6");
+    private void OnFormatBoldClick(object sender, RoutedEventArgs e) => SendFormatAction("bold");
+    private void OnFormatItalicClick(object sender, RoutedEventArgs e) => SendFormatAction("italic");
+    private void OnFormatStrikethroughClick(object sender, RoutedEventArgs e) => SendFormatAction("strikethrough");
+    private void OnFormatHighlightClick(object sender, RoutedEventArgs e) => SendFormatAction("highlight");
+    private void OnFormatCodeClick(object sender, RoutedEventArgs e) => SendFormatAction("code");
+    private void OnFormatBulletListClick(object sender, RoutedEventArgs e) => SendFormatAction("bulletList");
+    private void OnFormatOrderedListClick(object sender, RoutedEventArgs e) => SendFormatAction("orderedList");
+    private void OnFormatTaskClick(object sender, RoutedEventArgs e) => SendFormatAction("task");
+    private void OnFormatQuoteClick(object sender, RoutedEventArgs e) => SendFormatAction("quote");
+    private void OnFormatWikiLinkClick(object sender, RoutedEventArgs e) => SendFormatAction("wikilink");
+    private void OnFormatLinkClick(object sender, RoutedEventArgs e) => SendFormatAction("link");
+    private void OnFormatImageClick(object sender, RoutedEventArgs e) => SendFormatAction("image");
+    private void OnFormatCodeBlockClick(object sender, RoutedEventArgs e) => SendFormatAction("codeBlock");
+    private void OnFormatTableClick(object sender, RoutedEventArgs e) => SendFormatAction("table");
+    private void OnFormatHrClick(object sender, RoutedEventArgs e) => SendFormatAction("hr");
+    private void OnFormatMathInlineClick(object sender, RoutedEventArgs e) => SendFormatAction("mathInline");
+    private void OnFormatMathBlockClick(object sender, RoutedEventArgs e) => SendFormatAction("mathBlock");
+    private void OnFormatMermaidClick(object sender, RoutedEventArgs e) => SendFormatAction("mermaid");
+    private void OnFormatCalloutClick(object sender, RoutedEventArgs e) => SendFormatAction("callout");
+    private void OnFormatFindClick(object sender, RoutedEventArgs e) => SendFormatAction("find");
+
+    private void OnCycleViewModeClick(object sender, RoutedEventArgs e)
+    {
+        var nextMode = GetNextMode(_currentMode);
+        SetMode(nextMode);
+        ViewModeChanged?.Invoke(this, nextMode);
+    }
+
+    private void OnBookmarkToggleClick(object sender, RoutedEventArgs e) => BookmarkToggled?.Invoke(this, EventArgs.Empty);
+    private void OnExportPdfClick(object sender, RoutedEventArgs e) => ExportPdfRequested?.Invoke(this, EventArgs.Empty);
+    private void OnExportHtmlClick(object sender, RoutedEventArgs e) => ExportHtmlRequested?.Invoke(this, EventArgs.Empty);
+    private void OnPrintClick(object sender, RoutedEventArgs e) => PrintRequested?.Invoke(this, EventArgs.Empty);
+
+    private void OnTogglePropertiesClick(object sender, RoutedEventArgs e)
+    {
+        var show = FrontmatterPanel.Visibility != Visibility.Visible;
+        if (show)
+        {
+            RebuildFrontmatterUi(_currentContent);
+        }
+
+        FrontmatterPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnAddFrontmatterPropertyClick(object sender, RoutedEventArgs e)
+    {
+        AddFrontmatterRow(new FrontmatterProperty(string.Empty, string.Empty, IsList: false));
+        FrontmatterEmptyText.Visibility = Visibility.Collapsed;
+        UpdateFrontmatterCountText();
+    }
+
+    private void OnApplyFrontmatterClick(object sender, RoutedEventArgs e)
+    {
+        var props = new List<FrontmatterProperty>();
+        foreach (var (keyBox, valueBox, isListCheck) in _frontmatterRowControls)
+        {
+            var key = keyBox.Text.Trim();
+            if (string.IsNullOrEmpty(key))
+            {
+                continue;
+            }
+
+            props.Add(new FrontmatterProperty(key, valueBox.Text.Trim(), isListCheck.IsChecked == true));
+        }
+
+        var updated = _frontmatterParser.UpdateFrontmatter(_currentContent, props);
+        _currentContent = updated;
+        LoadDocument(updated, _currentMode, _currentDocId);
+        ContentChanged?.Invoke(this, updated);
+    }
+
+    private void RebuildFrontmatterUi(string content)
+    {
+        FrontmatterRowsPanel.Children.Clear();
+        _frontmatterRowControls.Clear();
+
+        var props = _frontmatterParser.ExtractFrontmatterProperties(content);
+        foreach (var prop in props)
+        {
+            AddFrontmatterRow(prop);
+        }
+
+        FrontmatterEmptyText.Visibility = props.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateFrontmatterCountText();
+    }
+
+    private void AddFrontmatterRow(FrontmatterProperty prop)
+    {
+        var rowGrid = new Grid { ColumnSpacing = 6 };
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var keyBox = new TextBox
+        {
+            Text = prop.Key,
+            PlaceholderText = "屬性名稱",
+            FontSize = 12,
+        };
+        AutomationProperties.SetName(keyBox, "屬性名稱");
+        Grid.SetColumn(keyBox, 0);
+
+        var valueBox = new TextBox
+        {
+            Text = prop.Value,
+            PlaceholderText = prop.IsList ? "以逗號分隔多筆值…" : "屬性值…",
+            FontSize = 12,
+        };
+        AutomationProperties.SetName(valueBox, "屬性值");
+        Grid.SetColumn(valueBox, 1);
+
+        var isListCheck = new CheckBox
+        {
+            Content = "清單",
+            IsChecked = prop.IsList,
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+            FontSize = 12,
+        };
+        AutomationProperties.SetName(isListCheck, "清單類型");
+        Grid.SetColumn(isListCheck, 2);
+
+        var removeBtn = new Button
+        {
+            Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
+            Padding = new Thickness(6, 4, 6, 4),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetName(removeBtn, "移除屬性");
+        ToolTipService.SetToolTip(removeBtn, "移除此屬性");
+        Grid.SetColumn(removeBtn, 3);
+
+        var entry = (keyBox, valueBox, isListCheck);
+        _frontmatterRowControls.Add(entry);
+
+        removeBtn.Click += (_, _) =>
+        {
+            _frontmatterRowControls.Remove(entry);
+            FrontmatterRowsPanel.Children.Remove(rowGrid);
+            FrontmatterEmptyText.Visibility = _frontmatterRowControls.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateFrontmatterCountText();
+        };
+
+        rowGrid.Children.Add(keyBox);
+        rowGrid.Children.Add(valueBox);
+        rowGrid.Children.Add(isListCheck);
+        rowGrid.Children.Add(removeBtn);
+        FrontmatterRowsPanel.Children.Add(rowGrid);
+    }
+
+    private void UpdateFrontmatterCountText()
+    {
+        FrontmatterCountText.Text = _frontmatterRowControls.Count > 0
+            ? $"({_frontmatterRowControls.Count})"
+            : string.Empty;
+    }
+}

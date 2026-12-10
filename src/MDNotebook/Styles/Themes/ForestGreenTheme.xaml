@@ -1,0 +1,38 @@
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+            <SolidColorBrush x:Key="AppWindowBackgroundBrush" Color="#F2F7F3" />
+            <SolidColorBrush x:Key="AppSidebarBackgroundBrush" Color="#E7F0E9" />
+            <SolidColorBrush x:Key="AppSurfaceBackgroundBrush" Color="#FAFDFB" />
+            <SolidColorBrush x:Key="AppCardBackgroundBrush" Color="#EEF5F0" />
+            <SolidColorBrush x:Key="AppHoverBackgroundBrush" Color="#DCEADF" />
+            <SolidColorBrush x:Key="AppSelectedBackgroundBrush" Color="#CBE2D0" />
+            <SolidColorBrush x:Key="AppBorderBrush" Color="#C6DACB" />
+            <SolidColorBrush x:Key="AppAccentBrush" Color="#237A4B" />
+            <SolidColorBrush x:Key="AppAccentHoverBrush" Color="#1A603A" />
+            <SolidColorBrush x:Key="AppTextPrimaryBrush" Color="#17261D" />
+            <SolidColorBrush x:Key="AppTextSecondaryBrush" Color="#40594A" />
+            <SolidColorBrush x:Key="AppTextMutedBrush" Color="#6F8979" />
+            <SolidColorBrush x:Key="AppTagBackgroundBrush" Color="#D4EBDC" />
+            <SolidColorBrush x:Key="AppTagTextBrush" Color="#175935" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+            <SolidColorBrush x:Key="AppWindowBackgroundBrush" Color="#131C17" />
+            <SolidColorBrush x:Key="AppSidebarBackgroundBrush" Color="#0E1612" />
+            <SolidColorBrush x:Key="AppSurfaceBackgroundBrush" Color="#18231D" />
+            <SolidColorBrush x:Key="AppCardBackgroundBrush" Color="#1F2D26" />
+            <SolidColorBrush x:Key="AppHoverBackgroundBrush" Color="#26372E" />
+            <SolidColorBrush x:Key="AppSelectedBackgroundBrush" Color="#264736" />
+            <SolidColorBrush x:Key="AppBorderBrush" Color="#2C3E34" />
+            <SolidColorBrush x:Key="AppAccentBrush" Color="#4CC384" />
+            <SolidColorBrush x:Key="AppAccentHoverBrush" Color="#6BD49B" />
+            <SolidColorBrush x:Key="AppTextPrimaryBrush" Color="#E6F3EB" />
+            <SolidColorBrush x:Key="AppTextSecondaryBrush" Color="#A8C3B2" />
+            <SolidColorBrush x:Key="AppTextMutedBrush" Color="#759281" />
+            <SolidColorBrush x:Key="AppTagBackgroundBrush" Color="#1E3B2C" />
+            <SolidColorBrush x:Key="AppTagTextBrush" Color="#8BE3B3" />
+        </ResourceDictionary>
+    </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>

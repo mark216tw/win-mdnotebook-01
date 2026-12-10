@@ -1,0 +1,199 @@
+# 開發紀錄
+
+最新紀錄放最上面。每次開發工作都要更新，不要事後補寫。
+
+---
+
+## 2026-12-10 - v1.2.1（文件與發佈）
+
+### 目標
+補齊專案文件、建立 MIT 授權，將專案提交至 GitHub 私人儲存庫，並發佈 x64 非 Self-Contained ZIP 版本。
+
+### 變更
+- 新增 `LICENSE`（MIT License）。
+- 更新 `README.md`：功能總覽、系統需求、下載與建置方式、文件導覽。
+- 新增 `docs/USAGE.md`、`docs/ARCHITECTURE.md`、`docs/DESIGN.md`、`docs/DEVELOPMENT.md`、`docs/README.md`。
+- 新增 `CONTRIBUTING.md`、`SECURITY.md`。
+- 建立 Git 儲存庫並以 `mark216tw <mark216tw@gmail.com>` 提交。
+- 發佈 `MDNotebook-v1.2.1-win-x64.zip`（.NET 非 Self-Contained、Windows App SDK 自包含、未封裝）。
+
+### 問題與解法
+- 發佈需區分 .NET 與 Windows App SDK 的自包含設定；採 `--self-contained false` 搭配 `WindowsAppSDKSelfContained=true`，目標機器僅需安裝 .NET 10 Desktop Runtime。
+
+### 待辦
+- 持續補充使用者操作範例與截圖。
+
+---
+
+## 2026-12-10 - v1.2.1
+
+### 目標
+執行全系統效能、正確性、安全性與架構優化（涵蓋 WebView2、SQLite 索引、自動儲存、前端程式碼分割與專案規範清理）。
+
+### 變更
+- **WebView2 與前端效能／安全**（`src/MDNotebook/Assets/Web/graph.js`、`web-editor/src/editor.js`、`web-editor/build.mjs`、`src/MDNotebook/Assets/Web/editor.html`）：
+  - `graph.js` 加入模擬降溫停止條件與 `visibilitychange` 暫停，閒置或隱藏時停止 `requestAnimationFrame` 空轉。
+  - `build.mjs` 改用 ESM + `splitting: true` 並將 Mermaid 改為動態按需載入，初始 `editor.bundle.js` 由 5.1 MB 降至 121 KB。
+  - `editor.js` 實作依頁籤隔離的 `EditorState` 與捲動位置快取（修正跨頁籤 `Ctrl+Z` 問題）、將行內即時預覽裝飾拆為僅掃描 `view.visibleRanges` 的 `ViewPlugin`、為 `mermaidSvgCache` 加上 LRU 上限（100 筆）、改用 Mermaid `securityLevel: 'strict'` 與閱讀模式 DOM HTML Sanitizer，並於獨立 HTML 匯出內嵌 `katex.min.css` 與本地圖片 Data URI。
+- **核心儲存與 SQLite 索引**（`src/MDNotebook.Core/Services/VaultService.cs`、`VaultIndexService.cs`、`MDNotebook.Core.csproj`、`Directory.Packages.props`）：
+  - 啟用 SQLite WAL 模式與 FTS5 `trigram` 虛擬表加速中英文全文搜尋與未連結提及查詢；`GetBacklinksAsync` 改為 SQL 條件篩選、`GetGlobalGraphAsync` 投影省略內文欄位、`ReplaceInVaultAsync` 改為單次批次更新索引、`EnsureCreatedAsync` 僅於開庫時執行一次。
+  - `VaultService` 修復 `GetFullPath` 兄弟目錄前綴路徑越界檢查漏洞，並加入內部寫入抑制視窗與執行緒安全防抖鎖，避免每次存檔觸發重複全庫重整。
+  - 移除未使用的 `Markdig` 套件宣告與引用。
+- **ViewModel 與 WinUI 3 介面**（`FileTreeNodeViewModel.cs`、`MainViewModel.cs`、`MarkdownEditorView.xaml.cs`、`GraphViewControl.xaml.cs`、`MainWindow.xaml/.cs`、`MainWindow.Dialogs.cs`、`MainWindow.Export.cs`）：
+  - `SecondaryEditorView`、`GlobalGraphView`、`LocalGraphView` 改為首次顯示時延遲初始化 WebView2。
+  - `MainViewModel` 改為依頁籤獨立的自動儲存與背景防抖解析排程，並在重新整理檔案樹時保留資料夾展開狀態；`MarkdownEditorView` 補上初始自動補全快取重播、改由 DI 取得 `MarkdownParserService` 與 `ILogger` 記錄例外。
+  - `MainWindow` 拆分對話框與匯出邏輯至 `MainWindow.Dialogs.cs` 與 `MainWindow.Export.cs`，並修正 `RebuildTabViewItems` 重複訂閱 `PropertyChanged` 造成的記憶體洩漏。
+- **測試與版本**（`tests/MDNotebook.Tests/VaultServiceAndIndexTests.cs`、`Directory.Build.props`、`CHANGELOG.md`、`RELEASE_NOTES.md`）：新增路徑越界防禦與 FTS5 中英文搜尋測試，版本遞增至 `1.2.1`。
+
+### 問題與解法
+- SQLite FTS5 預設 `unicode61` 分詞器無法直接命中繁體中文任意子字串 → 改採 `tokenize='trigram'` 處理 3 字元以上查詢，並於 1–2 字元時自動回退至跳脫後的 SQLite `LIKE` 查詢，同時兼顧效能與中文子字串正確性。
+
+### 待辦／已知限制
+- 僅支援 Windows 11 x64（未支援 ARM64）。
+
+---
+
+## 2026-12-10 - v1.2.0
+
+### 目標
+執行下一階段功能擴充（編輯與工作區體驗強化 + 知識管理進階功能）：
+1. 支援左右分割畫面（Split View）同時檢視與編輯兩篇筆記。
+2. 支援檔案樹拖曳移動檔案／資料夾（含右鍵「移動至資料夾…」）、頁籤釘選、拖曳排序與中鍵關閉。
+3. 新增匯出功能（匯出 PDF、匯出獨立 HTML、列印筆記）。
+4. 新增編輯器頂部可折疊 YAML Frontmatter 視覺化屬性編輯器。
+5. 新增書籤／我的最愛面板與快速切換書籤功能。
+6. 新增全域搜尋與跨筆記批次取代（含二次確認與開著的頁籤同步更新）。
+7. 新增孤立附件掃描與清理工具。
+
+### 變更
+- `src/MDNotebook.Core/`：
+  - 新增 `FrontmatterProperty`、`OrphanAttachmentItem`、`BatchReplaceResult`、`BookmarkItem` 模型。
+  - `AppSettings` 與 `SettingsService`：新增依知識庫儲存的書籤清單（`BookmarksByVault`）及新增／切換／路徑連動更新方法。
+  - `MarkdownParserService`：新增 `ExtractFrontmatterProperties` 與 `UpdateFrontmatter`，支援視覺化屬性編輯並保留 Markdown 內文。
+  - `VaultService`：新增 `MoveItem`（含防止移入自身子資料夾驗證）、`GetAllFolderRelativePaths`、`FindOrphanAttachmentsAsync` 與 `DeleteAttachments`。
+  - `VaultIndexService`：新增 `CountOccurrencesAsync` 與 `ReplaceInVaultAsync`（支援大小寫、Regex 與標籤篩選）。
+- `web-editor/src/editor.js`、`src/MDNotebook/Assets/Web/editor.css`、`editor.bundle.js`：
+  - 新增 `prepareExportHtml`（輸出含主題 CSS 與渲染後 KaTeX／Mermaid 的獨立 HTML）與 `preparePrint` 協定，並補上 `@media print` 列印樣式。
+- `src/MDNotebook/`：
+  - `Views/Controls/MarkdownEditorView.xaml/.cs`：新增可折疊 YAML Frontmatter 視覺化屬性編輯區、書籤星號按鈕、匯出 PDF／HTML 與列印選單。
+  - `ViewModels/WorkspaceTabViewModel.cs`、`LeftPanelKind.cs`、`MainViewModel.cs`：新增頁籤釘選、左右分割畫面（`SecondaryTab`）、書籤清單、檔案移動、全域批次取代與孤立附件清理邏輯。
+  - `Views/MainWindow.xaml/.cs`、`Strings/zh-Hant/Resources.resw`：整合左右分割編輯器、頁籤拖曳排序／右鍵選單／中鍵關閉、檔案樹拖曳移動、書籤側邊欄、全域批次取代介面、孤立附件清理對話框與指令面板新指令。
+- `tests/MDNotebook.Tests/`：新增 5 項單元測試（Frontmatter 雙向序列化、檔案移動與防呆、全域批次取代、孤立附件偵測與刪除、書籤路徑同步）。
+- `Directory.Build.props`、`CHANGELOG.md`、`RELEASE_NOTES.md`、`README.md`：版本遞增至 `1.2.0`。
+
+### 問題與解法
+- 匯出 PDF／列印時若使用者處於即時預覽或原始碼模式，直接列印會輸出 CodeMirror 原始碼 → 於 `editor.js` 實作 `preparePrint` 先以閱讀模式引擎渲染（含 KaTeX 與 Mermaid SVG），並於 `editor.css` 加入 `@media print` 隱藏 `#editor-host` 改顯示 `#reading-view`。
+
+### 待辦／已知限制
+- 僅支援 Windows 11 x64（未支援 ARM64）。
+- 尚未進行 Release 單檔發佈或 MSIX 封裝（待明確要求時執行）。
+
+---
+
+## 2026-12-10 - v1.1.2
+
+### 目標
+1. 修復啟動應用程式時視窗先出現在預設位置／大小、之後才跳動到記憶位置與大小的問題。
+2. 修復即時預覽模式點擊 Mermaid 圖表與數學公式（行內／區塊）無反應的問題。
+3. 修復滑鼠停留在視窗空白處時出現 `Ctrl+O` 工具提示訊息的問題。
+
+### 變更
+- `src/MDNotebook/App.xaml.cs`、`src/MDNotebook/Views/MainWindow.xaml.cs`、`src/MDNotebook/Services/WindowStateService.cs`、`src/MDNotebook.Core/Services/SettingsService.cs`、`src/MDNotebook/ViewModels/MainViewModel.cs`：
+  - 於 `App.OnLaunched` 建立並呼叫 `MainWindow.Activate()` 之前先非同步載入設定檔（`SettingsService.LoadAsync()`），並於 `MainWindow` 建構函式即完成 `WindowStateService.RestoreWindowState` 與 `ThemeService.AttachRoot`，避免視窗顯示後才位移／縮放；同時於跨 DPI 螢幕還原時檢查並補套一次 `MoveAndResize`。
+- `web-editor/src/editor.js`、`src/MDNotebook/Assets/Web/editor.css`、`src/MDNotebook/Assets/Web/editor.bundle.js`：
+  - 為 `MermaidWidget`、`MathWidget`（行內與區塊公式）與 `ImageWidget` 補上 `mousedown` 事件處理，點擊時透過 `view.posAtDOM` 將游標定位至對應 Markdown 原始碼區段並展開編輯，並補上滑鼠游標與 hover 提示樣式。
+- `src/MDNotebook/Views/MainWindow.xaml`：於 `RootGrid` 設定 `KeyboardAcceleratorPlacementMode="Hidden"`，避免 WinUI 3 將全域快捷鍵第一個項目（`Ctrl+O`）自動顯示為整個視窗的 ToolTip。
+- `Directory.Build.props`、`CHANGELOG.md`、`RELEASE_NOTES.md`：版本遞增至 `1.1.2`。
+
+### 問題與解法
+- 視窗狀態還原原本放在 `RootGrid.Loaded` 並等待 `MainViewModel.InitializeAsync()` 完成後才執行，導致視窗先以預設位置顯示再跳至記憶位置 → 改於 `OnLaunched` 先載入設定、於 `MainWindow` 建構函式（`Activate()` 前）一次完成視窗位置／大小與主題套用。
+- CodeMirror 6 的 `WidgetType.ignoreEvent()` 預設回傳 `true`，導致未自訂事件處理的 `MermaidWidget` 與 `MathWidget` 點擊時被編輯器忽略 → 加入 `mousedown` 處理呼叫 `view.posAtDOM` 並派送選取範圍至區塊內部，即時展開原始碼。
+- WinUI 3 的 `UIElement.KeyboardAccelerators` 在 `KeyboardAcceleratorPlacementMode` 預設為 `Auto` 時會自動替該元素產生顯示第一個快捷鍵（`Ctrl+O`）的 ToolTip → 於 `RootGrid` 加上 `KeyboardAcceleratorPlacementMode="Hidden"`。
+
+### 待辦／已知限制
+- 僅支援 Windows 11 x64（未支援 ARM64）。
+
+---
+
+## 2026-12-10 - v1.1.1
+
+### 目標
+1. 將編輯器工具列右側「即時預覽／閱讀模式／原始碼」三個按鈕整合為單一圖示按鈕，點擊循環切換三種模式。
+2. 修復閱讀模式中部分超連結顯示為原始 HTML `<a>` 標籤的問題。
+3. 修復在即時預覽模式點擊「歡迎使用 MD筆記.md」的「快速上手清單」時游標位置向下偏移一行的問題。
+
+### 變更
+- `src/MDNotebook/Views/Controls/MarkdownEditorView.xaml` / `.xaml.cs`：改用單一 `ViewModeCycleButton` 圖示按鈕（即時預覽 `\uE70F` → 閱讀模式 `\uE736` → 原始碼 `\uE943` 循環切換），並同步更新提示文字與無障礙名稱。
+- `web-editor/src/editor.js`、`src/MDNotebook/Assets/Web/editor.css`、`src/MDNotebook/Assets/Web/editor.bundle.js`：
+  - 閱讀模式先遮罩圍欄程式碼區塊與行內程式碼再處理雙向連結／數學公式／螢光標記，且雙向連結改採安全佔位符於 `marked.parse` 後替換，避免被轉義成原始 HTML 標籤；即時預覽亦略過行內程式碼中的雙向連結與語法裝飾。
+  - `MermaidWidget` 新增 SVG 快取並於非同步渲染完成後呼叫 `view.requestMeasure()`、`ImageWidget` 於載入完成後呼叫 `view.requestMeasure()`、字型載入與模式切換後重測高度，並移除 CodeMirror 區塊 Widget 外層垂直 `margin`（改用容器 `padding`），修正高度映射偏移導致的點擊錯位。
+- `Directory.Build.props`、`CHANGELOG.md`、`RELEASE_NOTES.md`：版本遞增至 `1.1.1`。
+
+### 問題與解法
+- 閱讀模式在呼叫 `marked.parse` 前直接以 `<a class="md-wikilink"...>` 替換 `[[...]]`，導致行內程式碼 `` `[[筆記名稱]]` `` 內被換成 HTML 標籤再被 `marked` 轉義顯示 → 先保護程式碼區塊與行內程式碼，並將雙向連結改為佔位符於 `marked.parse` 後替換。
+- `MermaidWidget` 非同步注入 SVG 後未呼叫 `view.requestMeasure()`，加上 `.md-math-block`／`.md-mermaid-block` 具有垂直 `margin`，導致 CodeMirror 6 高度映射比實際畫面偏短，點擊 Mermaid 下方的「快速上手清單」時游標落到下一行 → 補上 `requestMeasure()`、SVG 快取並改以零 `margin` 外層容器包覆。
+
+### 待辦／已知限制
+- 僅支援 Windows 11 x64（未支援 ARM64）。
+
+---
+
+## 2026-12-10 - v1.1.0
+
+### 目標
+1. 修復視窗右上角系統標題列按鈕（最小化／最大化／關閉）在淺色標題列呈現白色看不清楚的問題。
+2. 擴充 Markdown 編輯器工具列，新增多項常用格式化與插入功能。
+
+### 變更
+- `src/MDNotebook/Services/ThemeService.cs`、`src/MDNotebook/Views/MainWindow.xaml.cs`：於 `ThemeService` 加入 `ApplyTitleBarColors(AppWindow)`，啟動與切換顯示模式／主題配色時同步設定 `AppWindow.TitleBar` 按鈕前景、懸停、按下與非作用中色彩。
+- `web-editor/src/editor.js`、`src/MDNotebook/Assets/Web/editor.css`、`src/MDNotebook/Assets/Web/editor.bundle.js`：實作智慧型切換格式與多行清單指令，新增復原／重做、H1–H6 標題、刪除線、螢光標記（`==文字==`，含即時預覽與閱讀模式樣式）、項目符號清單、編號清單、引用區塊、超連結、圖片語法、程式碼區塊、表格、分隔線、行內／區塊 KaTeX 公式、Mermaid 流程圖、Callout 提示區塊與筆記內尋找／取代面板樣式。
+- `src/MDNotebook/Views/Controls/MarkdownEditorView.xaml` / `.xaml.cs`、`src/MDNotebook/Styles/SharedStyles.xaml`：重整編輯工具列為分組式可水平捲動工具列，並於閱讀模式點擊編輯按鈕時自動切回即時預覽。
+- `Directory.Build.props`、`CHANGELOG.md`、`RELEASE_NOTES.md`：版本遞增至 `1.1.0`。
+
+### 問題與解法
+- `ExtendsContentIntoTitleBar = true` 啟用後，WinUI 3 的 `AppWindow.TitleBar` 系統控制按鈕不會自動跟隨 `RootGrid.RequestedTheme` 變更，導致深色系統下切換至淺色主題時右上角圖示仍為白色 → 透過 `AppWindowTitleBar` API 依目前 `ThemeColorTokens` 明確套用前景與懸停背景色。
+
+### 待辦／已知限制
+- 僅支援 Windows 11 x64（未支援 ARM64）。
+
+---
+
+## 2026-12-10 - v1.0.0
+
+### 目標
+完成 Windows 11 類 Obsidian 的本地優先 Markdown 筆記軟體「MD筆記（MDNotebook）」完整首版實作與驗證。
+
+### 變更
+- 專案設定：`MDNotebook.sln`、`Directory.Build.props`、`Directory.Packages.props`、`AGENTS.md`（專案專屬補充）、`.gitignore`。
+- 核心函式庫 `src/MDNotebook.Core/`：資料模型、`MarkdownParserService`、`VaultService`、`VaultIndexDbContext`、`VaultIndexService`、`DailyNoteService`、`TemplateService`、`SettingsService`、`WindowBoundsHelper`、`ThemePaletteRegistry`。
+- WinUI 3 應用程式 `src/MDNotebook/`：`App.xaml/.cs`、`MainWindow.xaml/.cs`、`MainViewModel`、`MarkdownEditorView`、`GraphViewControl`、`SettingsPage`、`ThemeService`、`WindowStateService`、`SingleInstanceService`、App 圖示（`Assets/AppIcon.ico`）、繁體中文 `Resources.resw`、5 款主題資源字典（`Styles/Themes/`）。
+- 離線前端編輯器與圖譜：`web-editor/`（CodeMirror 6 Live Preview + KaTeX + Mermaid 打包至 `Assets/Web/`）與 Canvas 力導向關聯圖譜（`graph.html/.css/.js`）。
+- 單元測試與文件：`tests/MDNotebook.Tests/`（7 項 xUnit 測試）、`README.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`。
+
+### 問題與解法
+- `Microsoft.EntityFrameworkCore.Sqlite` 10.0.0 傳遞相依 `SQLitePCLRaw.lib.e_sqlite3` 2.1.11 觸發 `NU1903`（在 `TreatWarningsAsErrors=true` 下視為錯誤）→ 升級 EF Core 至 10.0.5 並於 `Directory.Packages.props` 啟用 `CentralPackageTransitivePinningEnabled` 釘選 `SQLitePCLRaw.lib.e_sqlite3` 3.50.3。
+- `TargetPlatformMinVersion` 設 `10.0.22000.0` 搭配 `net10.0-windows10.0.19041.0` 觸發 `NETSDK1135` → 於 `Directory.Build.props` 明確設定 `SupportedOSPlatformVersion=10.0.19041.0` 以維持 AGENTS.md 指定 TFM 與最低平台宣告。
+
+### 待辦／已知限制
+- 僅支援 Windows 11 x64（未支援 ARM64）。
+- 尚未進行 MSIX 封裝（目前採未封裝模式，待使用者要求發佈時再進行）。
+
+---
+
+## 2026-11-23 - v1.0.0
+
+### 目標
+調整共用開發規範：UI 改為 WinUI 3／WPF 二選一、App 圖示與視窗狀態列為必做、平台提高為 Windows 11 以上。
+
+### 變更
+- `AGENTS.md`：技術基線 UI 改為 WinUI 3（建議）／WPF 二選一，平台改 Windows 11（build 22000）以上。
+- `AGENTS.md`：專案結構、程式碼規範、共用界面補上 WPF 對照（.resx、DynamicResource、NavigationView 替代、WindowChrome 等）。
+- `AGENTS.md`：第 5 章拆為「必要／選用」，App 圖示與視窗狀態改為必做並補兩框架作法。
+- `AGENTS.md`：`TargetPlatformMinVersion` 改 `10.0.22000.0`，TFM 維持 `net10.0-windows10.0.19041.0`；發佈指令分 WinUI 3／WPF。
+- `AGENTS.md`：專案專屬補充新增 UI 框架與最低平台欄位。
+
+### 問題與解法
+- 無。
+
+### 待辦／已知限制
+- 尚未建立實際專案驗證兩框架範本。

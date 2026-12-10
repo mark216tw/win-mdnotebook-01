@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Com.MdNotebook.App.Views.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer Background="{ThemeResource AppSurfaceBackgroundBrush}" Padding="32,24">
+        <StackPanel MaxWidth="760" Spacing="20" HorizontalAlignment="Left" Width="720">
+            <TextBlock Text="設定" Style="{StaticResource PageTitleTextStyle}" />
+
+            <!-- 外觀與主題 -->
+            <Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="16">
+                    <TextBlock Text="外觀與主題" Style="{StaticResource CardTitleTextStyle}" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="顯示模式" Style="{StaticResource BodyTextStyle}" />
+                            <TextBlock Text="與配色主題彼此獨立，跟隨系統時會即時同步 Windows 深淺色" Style="{StaticResource MutedCaptionTextStyle}" />
+                        </StackPanel>
+                        <ComboBox
+                            x:Name="DisplayModeCombo"
+                            Grid.Column="1"
+                            Width="180"
+                            SelectionChanged="OnDisplayModeChanged"
+                            AutomationProperties.Name="選擇顯示模式">
+                            <ComboBoxItem Tag="System" Content="跟隨系統" />
+                            <ComboBoxItem Tag="Light" Content="淺色模式" />
+                            <ComboBoxItem Tag="Dark" Content="深色模式" />
+                        </ComboBox>
+                    </Grid>
+
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="配色主題" Style="{StaticResource BodyTextStyle}" />
+                        <ComboBox
+                            x:Name="ThemePaletteCombo"
+                            Width="240"
+                            SelectionChanged="OnThemePaletteChanged"
+                            AutomationProperties.Name="選擇配色主題">
+                            <ComboBoxItem Tag="WarmYellow" Content="黃色護眼" />
+                            <ComboBoxItem Tag="ClassicBlue" Content="經典藍" />
+                            <ComboBoxItem Tag="ForestGreen" Content="森林綠" />
+                            <ComboBoxItem Tag="TwilightPurple" Content="暮色紫" />
+                            <ComboBoxItem Tag="NeutralGray" Content="中性灰" />
+                        </ComboBox>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 編輯器設定 -->
+            <Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="16">
+                    <TextBlock Text="編輯器" Style="{StaticResource CardTitleTextStyle}" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="自動儲存" Style="{StaticResource BodyTextStyle}" />
+                            <TextBlock Text="停止輸入後自動寫入本地 .md 檔案並更新索引" Style="{StaticResource MutedCaptionTextStyle}" />
+                        </StackPanel>
+                        <ToggleSwitch
+                            x:Name="AutoSaveToggle"
+                            Grid.Column="1"
+                            Toggled="OnAutoSaveToggled"
+                            AutomationProperties.Name="自動儲存開關" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="預設檢視模式" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <ComboBox
+                            x:Name="DefaultModeCombo"
+                            Grid.Column="1"
+                            Width="180"
+                            SelectionChanged="OnDefaultModeChanged"
+                            AutomationProperties.Name="預設檢視模式">
+                            <ComboBoxItem Tag="LivePreview" Content="即時預覽" />
+                            <ComboBoxItem Tag="Reading" Content="閱讀模式" />
+                            <ComboBoxItem Tag="Source" Content="原始碼" />
+                        </ComboBox>
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="200" />
+                            <ColumnDefinition Width="48" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="字體大小" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <Slider
+                            x:Name="FontSizeSlider"
+                            Grid.Column="1"
+                            Minimum="12"
+                            Maximum="24"
+                            StepFrequency="1"
+                            ValueChanged="OnEditorTypographyChanged"
+                            AutomationProperties.Name="編輯器字體大小" />
+                        <TextBlock
+                            x:Name="FontSizeValueText"
+                            Grid.Column="2"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Right"
+                            Style="{StaticResource MutedCaptionTextStyle}" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="220" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="附件與圖片存放資料夾" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <TextBox
+                            x:Name="AttachmentsFolderBox"
+                            Grid.Column="1"
+                            LostFocus="OnTextSettingsLostFocus"
+                            AutomationProperties.Name="附件資料夾名稱" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- 每日筆記與範本 -->
+            <Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="每日筆記與範本" Style="{StaticResource CardTitleTextStyle}" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="220" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="每日筆記資料夾" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <TextBox
+                            x:Name="DailyFolderBox"
+                            Grid.Column="1"
+                            LostFocus="OnTextSettingsLostFocus"
+                            AutomationProperties.Name="每日筆記資料夾" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="220" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="每日筆記日期格式" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <TextBox
+                            x:Name="DailyFormatBox"
+                            Grid.Column="1"
+                            LostFocus="OnTextSettingsLostFocus"
+                            AutomationProperties.Name="每日筆記日期格式" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="220" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="範本資料夾" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <TextBox
+                            x:Name="TemplatesFolderBox"
+                            Grid.Column="1"
+                            LostFocus="OnTextSettingsLostFocus"
+                            AutomationProperties.Name="範本資料夾" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- 關聯圖譜 -->
+            <Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="關聯圖譜" Style="{StaticResource CardTitleTextStyle}" />
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="顯示無連結的孤立筆記" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <ToggleSwitch
+                            x:Name="ShowOrphansToggle"
+                            Grid.Column="1"
+                            Toggled="OnGraphOptionToggled"
+                            AutomationProperties.Name="顯示孤立筆記" />
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="顯示尚未建立的連結節點" VerticalAlignment="Center" Style="{StaticResource BodyTextStyle}" />
+                        <ToggleSwitch
+                            x:Name="ShowUnresolvedToggle"
+                            Grid.Column="1"
+                            Toggled="OnGraphOptionToggled"
+                            AutomationProperties.Name="顯示未建立節點" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- 關於 -->
+            <Border Style="{StaticResource AppCardBorderStyle}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="關於 MD筆記" Style="{StaticResource CardTitleTextStyle}" />
+                    <TextBlock x:Name="VersionText" Style="{StaticResource BodyTextStyle}" />
+                    <TextBlock x:Name="FileVersionText" Style="{StaticResource MutedCaptionTextStyle}" />
+                    <TextBlock Text="所有筆記與索引均儲存於您的本機裝置，不會上傳任何資料至雲端。" TextWrapping="Wrap" Style="{StaticResource MutedCaptionTextStyle}" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
