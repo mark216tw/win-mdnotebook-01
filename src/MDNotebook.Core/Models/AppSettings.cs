@@ -17,6 +17,7 @@ public sealed class AppSettings
     public string DailyNotesFolder { get; set; } = "Daily";
     public string DailyNoteDateFormat { get; set; } = "yyyy-MM-dd";
     public string DailyNoteTemplatePath { get; set; } = string.Empty;
+    public string NewNoteTemplatePath { get; set; } = string.Empty;
     public string TemplatesFolder { get; set; } = "Templates";
     public FileSortOrder FileSortOrder { get; set; } = FileSortOrder.NameAsc;
     public bool ShowOrphansInGraph { get; set; } = true;

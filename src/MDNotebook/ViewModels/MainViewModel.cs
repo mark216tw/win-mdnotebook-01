@@ -149,7 +149,6 @@ public sealed partial class MainViewModel : ObservableObject
     public event EventHandler<WorkspaceTabViewModel>? SecondaryNoteContentLoaded;
     public event EventHandler<string>? NoteTabClosed;
     public event EventHandler<int>? ScrollToLineRequested;
-    public event EventHandler<string>? InsertTextRequested;
     public event EventHandler? GraphDataUpdated;
     public event EventHandler? AutocompleteDataUpdated;
     public event EventHandler<ExternalContentConflictEventArgs>? ExternalContentConflictDetected;
@@ -230,6 +229,7 @@ public sealed partial class MainViewModel : ObservableObject
             RefreshRecentVaults();
 
             CancelAllPendingTimers();
+            FileTree.Clear();
             Tabs.Clear();
             _navigationBack.Clear();
             _navigationForward.Clear();
@@ -329,17 +329,9 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            CollectExpandedFolders(FileTree, expandedFolders);
 
             var tree = await Task.Run(() => _vaultService.GetFileTree(_settingsService.Current.FileSortOrder));
-            FileTree.Clear();
-            foreach (var item in tree)
-            {
-                var node = new FileTreeNodeViewModel(item);
-                RestoreExpandedFolders(node, expandedFolders);
-                FileTree.Add(node);
-            }
+            SyncFileTreeNodes(FileTree, tree);
 
             ApplyFileFilter();
 
@@ -898,6 +890,24 @@ public sealed partial class MainViewModel : ObservableObject
         ActiveTab = tab;
     }
 
+    public void OpenOrFocusTemplatesTab()
+    {
+        var existing = Tabs.FirstOrDefault(t => t.Kind == TabKind.Templates);
+        if (existing is not null)
+        {
+            ActiveTab = existing;
+            return;
+        }
+
+        var tab = new WorkspaceTabViewModel
+        {
+            Kind = TabKind.Templates,
+            Title = ResourceHelper.GetString("Nav_TemplatesManage", "範本管理"),
+        };
+        Tabs.Add(tab);
+        ActiveTab = tab;
+    }
+
     [RelayCommand]
     public async Task OpenDailyNoteAsync()
     {
@@ -1302,15 +1312,40 @@ public sealed partial class MainViewModel : ObservableObject
         await ExecuteSearchAsync();
     }
 
-    public async Task ApplyTemplateToActiveNoteAsync(string templateRelativePath)
+    public async Task<TemplateRenderResult?> RenderTemplateForActiveNoteAsync(string templateRelativePath)
     {
         if (ActiveTab is not { Kind: TabKind.Note } tab)
         {
-            return;
+            return null;
         }
 
-        var rendered = await _templateService.RenderTemplateAsync(templateRelativePath, tab.Title);
-        InsertTextRequested?.Invoke(this, rendered);
+        return await _templateService.RenderAsync(templateRelativePath, tab.Title);
+    }
+
+    public async Task<string> CreateNoteFromTemplateAsync(
+        string noteName,
+        string? folderRelativePath,
+        string templateRelativePath)
+    {
+        var relativePath = _vaultService.GetUniqueNotePath(noteName, folderRelativePath);
+        var title = Path.GetFileNameWithoutExtension(relativePath);
+        var rendered = await _templateService.RenderAsync(templateRelativePath, title);
+        var created = await _vaultService.CreateNoteAsync(noteName, folderRelativePath, rendered.Content);
+        await RefreshVaultAsync();
+        await OpenNoteTabAsync(created);
+        return created;
+    }
+
+    public Task<string> CreateNoteWithDefaultTemplateAsync(string noteName)
+    {
+        var templatePath = _settingsService.Current.NewNoteTemplatePath;
+        if (!string.IsNullOrWhiteSpace(templatePath) &&
+            File.Exists(_vaultService.GetFullPath(templatePath)))
+        {
+            return CreateNoteFromTemplateAsync(noteName, null, templatePath);
+        }
+
+        return CreateNoteAsync(noteName);
     }
 
     public void RequestScrollToLine(int lineNumber)
@@ -1756,34 +1791,66 @@ public sealed partial class MainViewModel : ObservableObject
         _parseTokens.Clear();
     }
 
-    private static void CollectExpandedFolders(IEnumerable<FileTreeNodeViewModel> nodes, HashSet<string> target)
+    private static void SyncFileTreeNodes(
+        ObservableCollection<FileTreeNodeViewModel> target,
+        IReadOnlyList<VaultItem> source)
     {
-        foreach (var node in nodes)
+        for (var i = target.Count - 1; i >= 0; i--)
         {
-            if (node.IsFolder && node.IsExpanded)
+            var existing = target[i];
+            var stillPresent = false;
+            for (var j = 0; j < source.Count; j++)
             {
-                target.Add(node.RelativePath);
+                if (IsSameTreeNode(existing, source[j]))
+                {
+                    stillPresent = true;
+                    break;
+                }
             }
 
-            if (node.Children.Count > 0)
+            if (!stillPresent)
             {
-                CollectExpandedFolders(node.Children, target);
+                target.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < source.Count; i++)
+        {
+            var item = source[i];
+            var existingIndex = -1;
+            for (var j = i; j < target.Count; j++)
+            {
+                if (IsSameTreeNode(target[j], item))
+                {
+                    existingIndex = j;
+                    break;
+                }
+            }
+
+            if (existingIndex >= 0)
+            {
+                if (existingIndex != i)
+                {
+                    target.Move(existingIndex, i);
+                }
+
+                if (target[i].IsFolder)
+                {
+                    SyncFileTreeNodes(target[i].Children, item.Children);
+                }
+            }
+            else
+            {
+                target.Insert(i, new FileTreeNodeViewModel(item));
             }
         }
     }
 
-    private static void RestoreExpandedFolders(FileTreeNodeViewModel node, HashSet<string> expandedFolders)
-    {
-        if (node.IsFolder && expandedFolders.Contains(node.RelativePath))
-        {
-            node.IsExpanded = true;
-        }
-
-        foreach (var child in node.Children)
-        {
-            RestoreExpandedFolders(child, expandedFolders);
-        }
-    }
+    private static bool IsSameTreeNode(FileTreeNodeViewModel node, VaultItem item) =>
+        node.IsFolder == item.IsFolder &&
+        string.Equals(node.FullPath, item.FullPath, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(node.RelativePath, item.RelativePath, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(node.Name, item.Name, StringComparison.Ordinal);
 
     private void RefreshRecentVaults()
     {

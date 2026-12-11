@@ -19,6 +19,7 @@ public sealed partial class SettingsPage : UserControl
     private readonly Dictionary<ThemePaletteOption, Button> _themeSwatches = [];
     private MainViewModel? _viewModel;
     private bool _isBinding;
+    private bool _isRefreshingTemplateCombos;
 
     public event EventHandler? EditorSettingsChanged;
 
@@ -56,6 +57,7 @@ public sealed partial class SettingsPage : UserControl
             DailyFolderBox.Text = s.DailyNotesFolder;
             DailyFormatBox.Text = s.DailyNoteDateFormat;
             TemplatesFolderBox.Text = s.TemplatesFolder;
+            RefreshTemplateCombos(s);
             ShowOrphansToggle.IsOn = s.ShowOrphansInGraph;
             ShowUnresolvedToggle.IsOn = s.ShowUnresolvedInGraph;
         }
@@ -292,6 +294,100 @@ public sealed partial class SettingsPage : UserControl
         s.DailyNotesFolder = DailyFolderBox.Text.Trim();
         s.DailyNoteDateFormat = string.IsNullOrWhiteSpace(DailyFormatBox.Text) ? "yyyy-MM-dd" : DailyFormatBox.Text.Trim();
         s.TemplatesFolder = string.IsNullOrWhiteSpace(TemplatesFolderBox.Text) ? "Templates" : TemplatesFolderBox.Text.Trim();
+
+        var templates = _viewModel.TemplateService.GetTemplates(s);
+        if (!string.IsNullOrWhiteSpace(s.NewNoteTemplatePath) &&
+            !templates.Any(t => string.Equals(t.RelativePath, s.NewNoteTemplatePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            s.NewNoteTemplatePath = string.Empty;
+        }
+
+        if (!string.IsNullOrWhiteSpace(s.DailyNoteTemplatePath) &&
+            !templates.Any(t => string.Equals(t.RelativePath, s.DailyNoteTemplatePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            s.DailyNoteTemplatePath = string.Empty;
+        }
+
+        RefreshTemplateCombos(s);
+        await _viewModel.SettingsService.SaveAsync();
+    }
+
+    private void RefreshTemplateCombos(AppSettings settings)
+    {
+        if (_viewModel is null)
+        {
+            return;
+        }
+
+        var templates = _viewModel.TemplateService.GetTemplates(settings);
+        var newOptions = new List<TemplateOptionViewModel>
+        {
+            new(ResourceHelper.GetString("S_NewNoteTemplateBlank", "空白筆記"), null),
+        };
+        newOptions.AddRange(templates.Select(t => new TemplateOptionViewModel(t.Name, t.RelativePath)));
+
+        var dailyOptions = new List<TemplateOptionViewModel>
+        {
+            new(ResourceHelper.GetString("S_DailyTemplateNone", "不使用範本"), null),
+        };
+        dailyOptions.AddRange(templates.Select(t => new TemplateOptionViewModel(t.Name, t.RelativePath)));
+        AddMissingOption(dailyOptions, settings.DailyNoteTemplatePath);
+
+        _isRefreshingTemplateCombos = true;
+        try
+        {
+            NewNoteTemplateCombo.ItemsSource = newOptions;
+            NewNoteTemplateCombo.SelectedIndex = FindTemplateIndex(newOptions, settings.NewNoteTemplatePath);
+
+            DailyTemplateCombo.ItemsSource = dailyOptions;
+            DailyTemplateCombo.SelectedIndex = FindTemplateIndex(dailyOptions, settings.DailyNoteTemplatePath);
+        }
+        finally
+        {
+            _isRefreshingTemplateCombos = false;
+        }
+    }
+
+    private static void AddMissingOption(List<TemplateOptionViewModel> options, string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) ||
+            options.Any(o => string.Equals(o.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        options.Add(new TemplateOptionViewModel(relativePath, relativePath));
+    }
+
+    private static int FindTemplateIndex(List<TemplateOptionViewModel> options, string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return 0;
+        }
+
+        var index = options.FindIndex(o =>
+            string.Equals(o.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase));
+        return index >= 0 ? index : 0;
+    }
+
+    private async void OnTemplateSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isBinding || _isRefreshingTemplateCombos || _viewModel is null)
+        {
+            return;
+        }
+
+        var s = _viewModel.SettingsService.Current;
+        if (ReferenceEquals(sender, NewNoteTemplateCombo))
+        {
+            s.NewNoteTemplatePath = (NewNoteTemplateCombo.SelectedItem as TemplateOptionViewModel)?.RelativePath ?? string.Empty;
+        }
+        else if (ReferenceEquals(sender, DailyTemplateCombo))
+        {
+            s.DailyNoteTemplatePath = (DailyTemplateCombo.SelectedItem as TemplateOptionViewModel)?.RelativePath ?? string.Empty;
+        }
+
         await _viewModel.SettingsService.SaveAsync();
     }
 

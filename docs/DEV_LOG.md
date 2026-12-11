@@ -4,6 +4,105 @@
 
 ---
 
+## 2026-12-11 - v1.6.2
+
+### 目標
+修正內建範本選單右側超出對話框，以及在檔案總管點擊目錄後新增筆記會導致目錄收合的問題。
+
+### 變更
+- `Views/Pages/TemplatesPage.xaml.cs`、`Views/MainWindow.Dialogs.cs`：移除內建範本與套用範本 `ContentDialog` 容器的固定寬度（`Width = 540`／`520`），改用 `HorizontalAlignment.Stretch` 並明確停用 `ScrollViewer` 水平捲動，避免內容寬度超過 WinUI 3 `ContentDialog` 預設最大內容寬度（500 DIP）。
+- `ViewModels/MainViewModel.cs`：`RefreshVaultCoreAsync` 改以 `SyncFileTreeNodes` 就地同步檔案樹節點（不再 `FileTree.Clear()` 全部重建），`OpenVaultAsync` 切換知識庫時先清空 `FileTree`。
+- `Views/MainWindow.xaml.cs`：`RevealActiveNoteInTreeAsync` 同步檢查 `TreeViewItem` 容器的 `IsExpanded` 狀態，確保新筆記所屬目錄正確展開。
+- 版本提升至 1.6.2。
+
+### 問題與解法
+- WinUI 3 `ContentDialog` 預設 `ContentDialogMaxWidth` 為 548、內距左右各 24（可用內容寬度 500），子容器設 `Width = 540` 會導致右側超出對話框 → 移除固定寬度改為自動延展並關閉水平捲動。
+- `RefreshVaultCoreAsync` 原本呼叫 `FileTree.Clear()` 後以新物件重建樹並預先設 `IsExpanded = true`，WinUI 3 `TreeView` 在建立新容器時會將 `IsExpanded` 重設為 `false` 導致目錄收起 → 改採就地比對增刪移動節點，保留原 `FileTreeNodeViewModel` 與 `TreeViewItem` 容器實例。
+
+### 待辦
+- 無。
+
+---
+
+## 2026-12-11 - v1.6.1
+
+### 目標
+擴充內建範本並改為橫向選單節省空間、修正檔案樹拖曳目錄未實際移動的問題、更換新增筆記按鈕圖示，以及點擊目錄後新增筆記預設建立於該目錄。
+
+### 變更
+- `MDNotebook.Core/Services/BuiltInTemplateCatalog.cs`：新增學習筆記、問題排查、決策紀錄、訪談紀錄、任務清單、靈感速記六款內建範本（共 12 款）。
+- `Views/Pages/TemplatesPage.xaml.cs`：內建範本對話框改以橫向換行 `WrapPanel` 搭配 `ToggleButton` 排列，大幅減少垂直空間並維持即時預覽。
+- `Views/MainWindow.xaml`、`Views/MainWindow.xaml.cs`：
+  - 檔案樹 `VaultTreeView` 改採原生 `CanDragItems` / `CanReorderItems` 並實作 `DragItemsStarting` 與 `DragItemsCompleted`，放開後實際呼叫 `MoveItemAsync`／`MoveItemsAsync` 移動檔案或資料夾；失敗或同層重排時重整檔案樹以確保介面與磁碟一致。
+  - 檔案總管「新增筆記」按鈕與快速切換器建立新筆記項目圖示由鉛筆（`\uE70F`）改為加號（`\uE710`）。
+  - 點擊資料夾後執行新增筆記（工具列按鈕、`Ctrl+N`、頁籤 `+`、指令面板）預設帶入該目錄，並在新增筆記對話框提供「儲存位置」下拉選單。
+- `Views/MainWindow.Dialogs.cs`、`Strings/zh-Hant/Resources.resw`：新增筆記對話框加入「儲存位置」欄位與對應資源字串。
+- `tests/MDNotebook.Tests/DailyNoteAndTemplateTests.cs`：補強內建範本數量與唯一 ID 驗證。
+- 版本提升至 1.6.1。
+
+### 問題與解法
+- WinUI 3 `TreeView` 預設啟用內建項目拖放，會直接移動綁定集合中的節點並攔截自訂 `TreeViewItem.Drop`，導致畫面看似移動成功但磁碟未異動 → 改為訂閱 `TreeView.DragItemsStarting` 與 `DragItemsCompleted`，依 `args.NewParentItem` 決定目標資料夾並呼叫 `MoveItemAsync`／`MoveItemsAsync` 實際執行移動。
+
+### 待辦
+- 無。
+
+---
+
+## 2026-12-11 - v1.6.0
+
+### 目標
+強化範本系統：新增筆記時選範本、插入或取代整篇、變數與游標定位、設定頁範本選項，以及獨立的範本管理頁；並提供可自行加入的內建範本、修正設定頁寬螢幕時排版偏右。
+
+### 變更
+- `MDNotebook.Core/Services/TemplateService.cs`：新增 `{{title}}`、`{{filename}}`、`{{vault}}`、`{{date:格式}}`、`{{time:格式}}`、`{{datetime:格式}}` 與 `{{cursor}}`；新增範本清單、建立、改名、刪除 API。
+- 新增 `Models/TemplateRenderResult.cs`、`Models/TemplateInfo.cs`，`AppSettings` 增加 `NewNoteTemplatePath`。
+- 新增 `Models/BuiltInTemplate.cs`、`Services/BuiltInTemplateCatalog.cs`，內建會議紀錄、每日筆記、閱讀筆記、專案計畫、每週回顧、通用筆記六款範本；`TemplateService` 新增 `GetBuiltInTemplates` 與 `AddBuiltInTemplateAsync`。
+- `MDNotebook.Core/Services/VaultService.cs`：抽出 `GetUniqueNotePath`，`CreateNoteAsync` 沿用唯一檔名邏輯。
+- `web-editor/src/editor.js`：`insertText` 支援游標位移，新增 `replaceContent`（保留 undo 並觸發內容同步）。
+- `MarkdownEditorView`：`TryInsertText` 支援游標位移，新增 `TryReplaceDocument`。
+- 新增筆記對話框加入範本下拉；指令面板快速建立筆記沿用預設範本。
+- 套用範本對話框新增「插入至游標位置／取代整篇內容」選項與原始碼預覽。
+- 新增 `Views/Pages/TemplatesPage` 與 `TabKind.Templates`，整合功能區按鈕與命令面板「管理範本」。
+- 範本管理頁新增「內建範本」按鈕，可挑選內建範本加入範本資料夾（同名時自動產生唯一檔名）。
+- 設定頁新增「預設新筆記範本」與「每日筆記範本」下拉選單。
+- `Views/Pages/SettingsPage.xaml`：ScrollViewer 內容改為 `HorizontalAlignment="Center"`，修正寬視窗時整個排版靠右的問題。
+- 版本提升至 1.6.0。
+
+### 問題與解法
+- `sender == ComboBox` 觸發 CS0252（參考比較警告視為錯誤）→ 改用 `ReferenceEquals`。
+- 範本預覽原想直接讀 `Application.Current.Resources["AppBorderBrush"]`，但 ThemeResource 不一定存在於根資源 → 移除硬取資源，避免例外。
+- 新增筆記若先渲染再建立，可能因檔名碰撞造成標題與實際檔名不一致 → 先以 `GetUniqueNotePath` 決定最終檔名，再以該標題渲染。
+
+### 待辦
+- 範本檔仍會出現在檔案樹、搜尋與圖譜；評估是否將 `Templates` 資料夾排除於索引。
+
+---
+
+## 2026-12-11 - v1.5.5
+
+### 目標
+修正插入／套用範本失敗時沒有任何提示，以及啟動索引覆蓋層文字與背景內容重疊的問題。
+
+### 變更
+- `Views/MainWindow.Dialogs.cs`：
+  - `ShowTemplatePickerAsync` 在未開啟知識庫、目前頁籤不是筆記時改以 `ContentDialog` 提示原因，不再靜默返回。
+  - 範本讀取／渲染／插入流程加上 `try/catch`，失敗時透過錯誤 InfoBar 顯示「套用範本失敗：{原因}」。
+  - 新增共用 `ShowMessageDialogAsync` 簡易提示對話框。
+- `Views/Controls/MarkdownEditorView.xaml.cs`：
+  - `InsertText` 改為 `TryInsertText` 並回傳是否已送出；編輯器尚未就緒時回傳 `false`，由呼叫端提示「請稍後再試」。
+- `ViewModels/MainViewModel.cs`、`Views/MainWindow.xaml.cs`：
+  - 移除 `InsertTextRequested` 事件，改由 `RenderTemplateForActiveNoteAsync` 回傳渲染後內容，讓 UI 能依插入結果顯示提示。
+- `Views/MainWindow.xaml`：
+  - 移除 `LoadingOverlay` 的 `Opacity="0.85"`，改為完全不透明遮蔽，避免「正在索引知識庫…」與底下文字重疊。
+- `Strings/zh-Hant/Resources.resw`：新增範本提示相關字串。
+
+### 問題與解法
+- 覆蓋層使用 `Opacity` 會連同背景與子元素一起半透明，導致底下歡迎畫面／空白頁提示透出；改為移除 `Opacity` 即可完全遮蔽。
+- 範本插入僅在 WebView 的 `_isReady` 為真時才會送出訊息，未就緒時沒有任何回饋 → 改為回傳布林值並由呼叫端提示使用者稍後再試。
+
+### 待辦
+- 無。
+
 ## 2026-12-11 - v1.5.4
 
 ### 目標

@@ -95,6 +95,7 @@ public sealed class WorkspaceTabViewModel : ObservableObject
         {
             TabKind.GlobalGraph => "\uE9D2",
             TabKind.Settings => "\uE713",
+            TabKind.Templates => "\uE8A5",
             _ => "\uE8A5",
         };
 }

@@ -293,7 +293,7 @@ public sealed partial class MainWindow
                 {
                     Title = ResourceHelper.Format("Palette_CreateItemFormat", trimmed),
                     Subtitle = ResourceHelper.GetString("Palette_CreateItemSubtitle", "按下 Enter 建立新筆記"),
-                    Glyph = "\uE70F",
+                    Glyph = "\uE710",
                     CreateNoteName = trimmed,
                 });
             }
@@ -332,7 +332,7 @@ public sealed partial class MainWindow
         static string L(string key, string fallback) => ResourceHelper.GetString(key, fallback);
 
         _paletteCommands.Clear();
-        _paletteCommands[L("Cmd_NewNote", "新增筆記")] = () => PromptCreateNoteAsync(null);
+        _paletteCommands[L("Cmd_NewNote", "新增筆記")] = () => PromptCreateNoteAsync(GetDefaultNewNoteFolder());
         _paletteCommands[L("Cmd_DailyNote", "開啟或建立今日筆記")] = () => _viewModel.OpenDailyNoteAsync();
         _paletteCommands[L("Cmd_OpenGraph", "開啟全域關聯圖譜")] = () =>
         {
@@ -340,6 +340,11 @@ public sealed partial class MainWindow
             return Task.CompletedTask;
         };
         _paletteCommands[L("Cmd_ApplyTemplate", "套用範本至目前筆記")] = ShowTemplatePickerAsync;
+        _paletteCommands[L("Cmd_ManageTemplates", "管理範本")] = () =>
+        {
+            _viewModel.OpenOrFocusTemplatesTab();
+            return Task.CompletedTask;
+        };
         _paletteCommands[L("Cmd_LivePreview", "切換至即時預覽模式")] = () =>
         {
             EditorView.SetMode(EditorViewMode.LivePreview);
@@ -420,7 +425,7 @@ public sealed partial class MainWindow
         }
         else if (!string.IsNullOrWhiteSpace(item.CreateNoteName))
         {
-            await _viewModel.CreateNoteAsync(item.CreateNoteName);
+            await _viewModel.CreateNoteWithDefaultTemplateAsync(item.CreateNoteName);
         }
         else if (!string.IsNullOrWhiteSpace(item.CommandName) &&
                  _paletteCommands.TryGetValue(item.CommandName, out var action))
@@ -431,46 +436,239 @@ public sealed partial class MainWindow
 
     private async Task ShowTemplatePickerAsync()
     {
-        if (!_viewModel.HasOpenVault || _viewModel.ActiveTab?.Kind != TabKind.Note)
+        var title = ResourceHelper.GetString("Dialog_TemplateTitle", "套用範本");
+        if (!_viewModel.HasOpenVault)
         {
+            await ShowMessageDialogAsync(
+                title,
+                ResourceHelper.GetString("Dialog_TemplateNoVault", "請先開啟知識庫，才能插入範本。"));
             return;
         }
 
-        var templates = _viewModel.TemplateService.GetTemplatePaths(_viewModel.SettingsService.Current);
-        if (templates.Count == 0)
+        if (_viewModel.ActiveTab is not { Kind: TabKind.Note })
         {
-            var emptyDialog = new ContentDialog
+            await ShowMessageDialogAsync(
+                title,
+                ResourceHelper.GetString("Dialog_TemplateNoNote", "請先開啟一則筆記，才能插入範本。"));
+            return;
+        }
+
+        try
+        {
+            var templates = _viewModel.TemplateService.GetTemplatePaths(_viewModel.SettingsService.Current);
+            if (templates.Count == 0)
             {
-                Title = "套用範本",
-                Content = $"在資料夾「{_viewModel.SettingsService.Current.TemplatesFolder}」中找不到任何 .md 範本檔案。",
-                CloseButtonText = "確定",
+                await ShowMessageDialogAsync(
+                    title,
+                    ResourceHelper.Format(
+                        "Dialog_TemplateEmptyMessage",
+                        _viewModel.SettingsService.Current.TemplatesFolder));
+                return;
+            }
+
+            var list = new ListView
+            {
+                Height = 180,
+                SelectionMode = ListViewSelectionMode.Single,
+                ItemsSource = templates,
+                SelectedIndex = 0,
+            };
+
+            var previewText = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                MaxHeight = 140,
+            };
+            var previewPanel = new ScrollViewer
+            {
+                Content = previewText,
+                MaxHeight = 160,
+                Padding = new Thickness(8),
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                HorizontalScrollMode = ScrollMode.Disabled,
+            };
+
+            async Task UpdatePreviewAsync()
+            {
+                if (list.SelectedItem is not string selectedPath)
+                {
+                    previewText.Text = string.Empty;
+                    return;
+                }
+
+                try
+                {
+                    previewText.Text = await _viewModel.TemplateService.ReadTemplateAsync(selectedPath);
+                }
+                catch (Exception ex)
+                {
+                    previewText.Text = ex.Message;
+                }
+            }
+
+            list.SelectionChanged += async (_, _) => await UpdatePreviewAsync();
+            await UpdatePreviewAsync();
+
+            var modeOptions = new RadioButtons
+            {
+                SelectedIndex = 0,
+                Items =
+                {
+                    ResourceHelper.GetString("Dialog_TemplateModeInsert", "插入至游標位置"),
+                    ResourceHelper.GetString("Dialog_TemplateModeReplace", "取代整篇內容"),
+                },
+            };
+
+            var container = new StackPanel
+            {
+                Spacing = 10,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            container.Children.Add(list);
+            container.Children.Add(modeOptions);
+            container.Children.Add(previewPanel);
+
+            var dialog = new ContentDialog
+            {
+                Title = ResourceHelper.GetString("Dialog_TemplatePickerTitle", "套用範本"),
+                Content = container,
+                PrimaryButtonText = ResourceHelper.GetString("Dialog_TemplateApply", "套用"),
+                CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
+                DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = RootGrid.XamlRoot,
             };
-            await emptyDialog.ShowAsync();
-            return;
-        }
 
-        var list = new ListView
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || list.SelectedItem is not string chosenTemplate)
+            {
+                return;
+            }
+
+            var rendered = await _viewModel.RenderTemplateForActiveNoteAsync(chosenTemplate);
+            if (rendered is null)
+            {
+                await ShowMessageDialogAsync(
+                    title,
+                    ResourceHelper.GetString("Dialog_TemplateNoNote", "請先開啟一則筆記，才能插入範本。"));
+                return;
+            }
+
+            var replaceDocument = modeOptions.SelectedIndex == 1;
+            var applied = replaceDocument
+                ? EditorView.TryReplaceDocument(rendered.Content, rendered.CursorOffset)
+                : EditorView.TryInsertText(rendered.Content, rendered.CursorOffset);
+            if (!applied)
+            {
+                await ShowMessageDialogAsync(
+                    title,
+                    ResourceHelper.GetString("Dialog_TemplateEditorNotReady", "編輯器尚未載入完成，請稍後再試。"));
+            }
+        }
+        catch (Exception ex)
         {
-            Height = 220,
-            SelectionMode = ListViewSelectionMode.Single,
-            ItemsSource = templates,
-            SelectedIndex = 0,
+            _viewModel.ErrorMessage = ResourceHelper.Format("Dialog_TemplateFailed", ex.Message);
+        }
+    }
+
+    private async Task<(string Name, string? TemplatePath, string? FolderPath)?> ShowCreateNoteDialogAsync(string? defaultFolderRelativePath)
+    {
+        var templates = _viewModel.TemplateService.GetTemplates(_viewModel.SettingsService.Current);
+        var options = new List<TemplateOptionViewModel>
+        {
+            new(ResourceHelper.GetString("Dialog_NewNoteBlank", "空白筆記"), null),
         };
+        options.AddRange(templates.Select(t => new TemplateOptionViewModel(t.Name, t.RelativePath)));
+
+        var folders = _viewModel.VaultService.GetAllFolderRelativePaths();
+        var folderOptions = new List<TemplateOptionViewModel>
+        {
+            new(ResourceHelper.GetString("Dialog_VaultRoot", "（知識庫根目錄）"), null),
+        };
+        folderOptions.AddRange(folders.Select(f => new TemplateOptionViewModel(f, f)));
+
+        var input = new TextBox
+        {
+            Text = ResourceHelper.GetString("Dialog_NewNoteDefaultName", "未命名筆記"),
+            PlaceholderText = ResourceHelper.GetString("Dialog_NamePlaceholder", "請輸入名稱"),
+        };
+        input.SelectAll();
+
+        var folderCombo = new ComboBox
+        {
+            ItemsSource = folderOptions,
+            DisplayMemberPath = nameof(TemplateOptionViewModel.DisplayName),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var defaultFolderIndex = folderOptions.FindIndex(o =>
+            !string.IsNullOrWhiteSpace(defaultFolderRelativePath) &&
+            string.Equals(o.RelativePath, defaultFolderRelativePath, StringComparison.OrdinalIgnoreCase));
+        folderCombo.SelectedIndex = defaultFolderIndex >= 0 ? defaultFolderIndex : 0;
+
+        var templateCombo = new ComboBox
+        {
+            ItemsSource = options,
+            DisplayMemberPath = nameof(TemplateOptionViewModel.DisplayName),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var defaultTemplate = _viewModel.SettingsService.Current.NewNoteTemplatePath;
+        var defaultIndex = options.FindIndex(o =>
+            !string.IsNullOrWhiteSpace(defaultTemplate) &&
+            string.Equals(o.RelativePath, defaultTemplate, StringComparison.OrdinalIgnoreCase));
+        templateCombo.SelectedIndex = defaultIndex >= 0 ? defaultIndex : 0;
+
+        var container = new StackPanel { Spacing = 10, Width = 400 };
+        container.Children.Add(new TextBlock
+        {
+            Text = ResourceHelper.GetString("Dialog_NewNoteNameLabel", "筆記名稱"),
+        });
+        container.Children.Add(input);
+        container.Children.Add(new TextBlock
+        {
+            Text = ResourceHelper.GetString("Dialog_NewNoteFolderLabel", "儲存位置"),
+        });
+        container.Children.Add(folderCombo);
+        container.Children.Add(new TextBlock
+        {
+            Text = ResourceHelper.GetString("Dialog_NewNoteTemplateLabel", "套用範本"),
+        });
+        container.Children.Add(templateCombo);
 
         var dialog = new ContentDialog
         {
-            Title = "選擇要插入的範本",
-            Content = list,
-            PrimaryButtonText = "插入範本",
-            CloseButtonText = "取消",
+            Title = ResourceHelper.GetString("Dialog_NewNoteTitle", "新增筆記"),
+            Content = container,
+            PrimaryButtonText = ResourceHelper.GetString("Action_Confirm", "確定"),
+            CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootGrid.XamlRoot,
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary && list.SelectedItem is string chosenTemplate)
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
         {
-            await _viewModel.ApplyTemplateToActiveNoteAsync(chosenTemplate);
+            return null;
         }
+
+        var name = input.Text.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var templatePath = (templateCombo.SelectedItem as TemplateOptionViewModel)?.RelativePath;
+        var folderPath = (folderCombo.SelectedItem as TemplateOptionViewModel)?.RelativePath;
+        return (name, templatePath, folderPath);
+    }
+
+    private async Task ShowMessageDialogAsync(string title, string content)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = content,
+            CloseButtonText = ResourceHelper.GetString("Action_Confirm", "確定"),
+            XamlRoot = RootGrid.XamlRoot,
+        };
+
+        await dialog.ShowAsync();
     }
 }

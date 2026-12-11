@@ -156,7 +156,6 @@ public sealed partial class MainWindow : Window
             SecondaryEditorView.CloseDocument(relPath);
         };
         _viewModel.ScrollToLineRequested += (_, line) => EditorView.ScrollToLine(line);
-        _viewModel.InsertTextRequested += (_, text) => EditorView.InsertText(text);
         _viewModel.GraphDataUpdated += (_, _) => SyncGraphs();
         _viewModel.AutocompleteDataUpdated += (_, _) =>
         {
@@ -462,6 +461,7 @@ public sealed partial class MainWindow : Window
         EditorView.Visibility = active?.Kind == TabKind.Note ? Visibility.Visible : Visibility.Collapsed;
         GlobalGraphView.Visibility = active?.Kind == TabKind.GlobalGraph ? Visibility.Visible : Visibility.Collapsed;
         SettingsView.Visibility = active?.Kind == TabKind.Settings ? Visibility.Visible : Visibility.Collapsed;
+        TemplatesView.Visibility = active?.Kind == TabKind.Templates ? Visibility.Visible : Visibility.Collapsed;
         GraphToolbar.Visibility = active?.Kind == TabKind.GlobalGraph ? Visibility.Visible : Visibility.Collapsed;
 
         if (active?.Kind == TabKind.GlobalGraph)
@@ -473,6 +473,10 @@ public sealed partial class MainWindow : Window
         else if (active?.Kind == TabKind.Settings)
         {
             SettingsView.Bind(_viewModel);
+        }
+        else if (active?.Kind == TabKind.Templates)
+        {
+            TemplatesView.Bind(_viewModel);
         }
 
         if (active is { Kind: TabKind.Note, RelativePath: not null })
@@ -795,7 +799,7 @@ public sealed partial class MainWindow : Window
                 bytes,
                 extension,
                 _viewModel.SettingsService.Current.AttachmentsFolder);
-            targetEditor.InsertText($"![]({relPath})");
+            targetEditor.TryInsertText($"![]({relPath})");
         }
         catch (Exception ex)
         {
@@ -1139,10 +1143,20 @@ public sealed partial class MainWindow : Window
         {
             prefix = prefix.Length == 0 ? segments[i] : prefix + "/" + segments[i];
             var folder = _viewModel.FindTreeNode(prefix);
-            if (folder is not null && !folder.IsExpanded)
+            if (folder is not null)
             {
-                folder.IsExpanded = true;
-                anyExpanded = true;
+                var folderContainer = VaultTreeView.ContainerFromItem(folder) as TreeViewItem;
+                var isContainerCollapsed = folderContainer is not null && !folderContainer.IsExpanded;
+                if (!folder.IsExpanded || isContainerCollapsed)
+                {
+                    folder.IsExpanded = true;
+                    if (folderContainer is not null)
+                    {
+                        folderContainer.IsExpanded = true;
+                    }
+
+                    anyExpanded = true;
+                }
             }
         }
 
@@ -1178,9 +1192,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (args.InvokedItem is FileTreeNodeViewModel { IsFolder: false } node)
+        if (args.InvokedItem is FileTreeNodeViewModel node)
         {
-            await _viewModel.OpenNoteTabAsync(node.RelativePath);
+            if (node.IsFolder)
+            {
+                VaultTreeView.SelectedItem = node;
+            }
+            else
+            {
+                await _viewModel.OpenNoteTabAsync(node.RelativePath);
+            }
         }
     }
 
@@ -1273,74 +1294,91 @@ public sealed partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnTreeItemDragStarting(UIElement sender, DragStartingEventArgs args)
+    private void OnVaultTreeDragItemsStarting(TreeView sender, TreeViewDragItemsStartingEventArgs args)
     {
-        if (sender is TreeViewItem { DataContext: FileTreeNodeViewModel node })
+        if (args.Items.Count == 0)
         {
-            args.Data.SetText(node.RelativePath);
-            args.Data.Properties["MdNotebookRelativePath"] = node.RelativePath;
-            args.Data.RequestedOperation = DataPackageOperation.Move;
+            args.Cancel = true;
+            return;
         }
+
+        args.Data.RequestedOperation = DataPackageOperation.Move;
     }
 
-    private void OnTreeItemDragOver(object sender, DragEventArgs e)
+    private async void OnVaultTreeDragItemsCompleted(TreeView sender, TreeViewDragItemsCompletedEventArgs args)
     {
-        if (e.DataView.Properties.ContainsKey("MdNotebookRelativePath"))
-        {
-            e.AcceptedOperation = DataPackageOperation.Move;
-            e.Handled = true;
-        }
-    }
-
-    private async void OnTreeItemDrop(object sender, DragEventArgs e)
-    {
-        if (!e.DataView.Properties.TryGetValue("MdNotebookRelativePath", out var raw) ||
-            raw is not string sourceRelPath ||
-            sender is not TreeViewItem { DataContext: FileTreeNodeViewModel targetNode })
+        if (args.DropResult == DataPackageOperation.None)
         {
             return;
         }
 
-        e.Handled = true;
-        var targetFolder = targetNode.IsFolder
-            ? targetNode.RelativePath
-            : Path.GetDirectoryName(targetNode.RelativePath)?.Replace('\\', '/');
+        var draggedNodes = args.Items
+            .Select(ExtractFileTreeNode)
+            .Where(static n => n is not null)
+            .Cast<FileTreeNodeViewModel>()
+            .ToList();
 
-        try
+        if (draggedNodes.Count == 0)
         {
-            await _viewModel.MoveItemAsync(sourceRelPath, targetFolder);
+            return;
         }
-        catch (Exception ex)
-        {
-            _viewModel.ErrorMessage = $"移動失敗：{ex.Message}";
-        }
-    }
 
-    private void OnVaultTreeRootDragOver(object sender, DragEventArgs e)
-    {
-        if (e.DataView.Properties.ContainsKey("MdNotebookRelativePath"))
+        var parentNode = ExtractFileTreeNode(args.NewParentItem);
+        string? targetFolder = parentNode switch
         {
-            e.AcceptedOperation = DataPackageOperation.Move;
-        }
-    }
+            null => null,
+            { IsFolder: true } => parentNode.RelativePath,
+            _ => NormalizeFolderPath(Path.GetDirectoryName(parentNode.RelativePath)),
+        };
 
-    private async void OnVaultTreeRootDrop(object sender, DragEventArgs e)
-    {
-        if (e.Handled ||
-            !e.DataView.Properties.TryGetValue("MdNotebookRelativePath", out var raw) ||
-            raw is not string sourceRelPath)
+        var toMove = draggedNodes
+            .Where(n => !string.Equals(
+                NormalizeFolderPath(Path.GetDirectoryName(n.RelativePath)),
+                targetFolder,
+                StringComparison.OrdinalIgnoreCase))
+            .Select(n => n.RelativePath)
+            .ToList();
+
+        if (toMove.Count == 0)
         {
+            await _viewModel.RefreshVaultAsync();
             return;
         }
 
         try
         {
-            await _viewModel.MoveItemAsync(sourceRelPath, null);
+            if (toMove.Count == 1)
+            {
+                await _viewModel.MoveItemAsync(toMove[0], targetFolder);
+            }
+            else
+            {
+                await _viewModel.MoveItemsAsync(toMove, targetFolder);
+            }
         }
         catch (Exception ex)
         {
             _viewModel.ErrorMessage = $"移動失敗：{ex.Message}";
+            await _viewModel.RefreshVaultAsync();
         }
+    }
+
+    private static FileTreeNodeViewModel? ExtractFileTreeNode(object? item) => item switch
+    {
+        FileTreeNodeViewModel node => node,
+        TreeViewNode tvn => tvn.Content as FileTreeNodeViewModel,
+        _ => null,
+    };
+
+    private static string? NormalizeFolderPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var normalized = path.Replace('\\', '/').Trim('/');
+        return normalized.Length == 0 ? null : normalized;
     }
 
     private async Task PromptMoveItemsAsync(IReadOnlyList<FileTreeNodeViewModel> nodes)
@@ -1441,7 +1479,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnNewNoteClick(object sender, RoutedEventArgs e) => await PromptCreateNoteAsync(null);
+    private string? GetDefaultNewNoteFolder()
+    {
+        if (!_isFileTreeMultiSelect &&
+            VaultTreeView.SelectedItem is FileTreeNodeViewModel { IsFolder: true } folder)
+        {
+            return folder.RelativePath;
+        }
+
+        return null;
+    }
+
+    private async void OnNewNoteClick(object sender, RoutedEventArgs e) => await PromptCreateNoteAsync(GetDefaultNewNoteFolder());
     private async void OnNewFolderClick(object sender, RoutedEventArgs e) => await PromptCreateFolderAsync(null);
 
     private async Task PromptCreateNoteAsync(string? folderRelativePath)
@@ -1451,12 +1500,22 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var name = await ShowNamePromptDialogAsync(
-            ResourceHelper.GetString("Dialog_NewNoteTitle", "新增筆記"),
-            "未命名筆記");
-        if (!string.IsNullOrWhiteSpace(name))
+        var request = await ShowCreateNoteDialogAsync(folderRelativePath);
+        if (request is null)
         {
-            await _viewModel.CreateNoteAsync(name, folderRelativePath);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Value.TemplatePath))
+        {
+            await _viewModel.CreateNoteFromTemplateAsync(
+                request.Value.Name,
+                request.Value.FolderPath,
+                request.Value.TemplatePath);
+        }
+        else
+        {
+            await _viewModel.CreateNoteAsync(request.Value.Name, request.Value.FolderPath);
         }
     }
 
@@ -1553,7 +1612,7 @@ public sealed partial class MainWindow : Window
 
     // --- TabView Handlers ---
 
-    private async void OnAddTabButtonClick(TabView sender, object args) => await PromptCreateNoteAsync(null);
+    private async void OnAddTabButtonClick(TabView sender, object args) => await PromptCreateNoteAsync(GetDefaultNewNoteFolder());
 
     private void OnTabSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -2014,6 +2073,7 @@ public sealed partial class MainWindow : Window
     private async void OnQuickSwitcherClick(object sender, RoutedEventArgs e) => await ShowQuickSwitcherAsync();
     private async void OnCommandPaletteClick(object sender, RoutedEventArgs e) => await ShowCommandPaletteAsync();
     private async void OnTemplatesClick(object sender, RoutedEventArgs e) => await ShowTemplatePickerAsync();
+    private void OnManageTemplatesClick(object sender, RoutedEventArgs e) => _viewModel.OpenOrFocusTemplatesTab();
 
     private async void OnQuickSwitcherShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
@@ -2044,7 +2104,7 @@ public sealed partial class MainWindow : Window
     private async void OnNewNoteShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        await PromptCreateNoteAsync(null);
+        await PromptCreateNoteAsync(GetDefaultNewNoteFolder());
     }
 
     private async void OnCloseTabShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)

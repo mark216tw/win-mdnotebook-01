@@ -5,4 +5,5 @@ public enum TabKind
     Note,
     GlobalGraph,
     Settings,
+    Templates,
 }

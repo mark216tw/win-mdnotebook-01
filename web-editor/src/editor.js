@@ -2024,6 +2024,13 @@ function applyTheme(msg) {
   }
 }
 
+function clampCursorOffset(value, textLength) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return textLength;
+  }
+  return Math.max(0, Math.min(Math.round(value), textLength));
+}
+
 // --- Message Bridge from C# Host ---
 
 if (window.chrome && window.chrome.webview) {
@@ -2090,9 +2097,21 @@ if (window.chrome && window.chrome.webview) {
       case 'insertText': {
         const { from, to } = editorView.state.selection.main;
         const text = msg.text || '';
+        const offset = clampCursorOffset(msg.cursorOffset, text.length);
         editorView.dispatch({
           changes: { from, to, insert: text },
-          selection: { anchor: from + text.length },
+          selection: { anchor: from + offset },
+        });
+        editorView.focus();
+        break;
+      }
+      case 'replaceContent': {
+        const text = msg.text || '';
+        const offset = clampCursorOffset(msg.cursorOffset, text.length);
+        const docLength = editorView.state.doc.length;
+        editorView.dispatch({
+          changes: { from: 0, to: docLength, insert: text },
+          selection: { anchor: offset },
         });
         editorView.focus();
         break;

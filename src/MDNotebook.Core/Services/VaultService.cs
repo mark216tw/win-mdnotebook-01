@@ -114,11 +114,7 @@ public sealed class VaultService : IDisposable
         await File.WriteAllTextAsync(fullPath, content, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<string> CreateNoteAsync(
-        string noteName,
-        string? folderRelativePath = null,
-        string? initialContent = null,
-        CancellationToken cancellationToken = default)
+    public string GetUniqueNotePath(string noteName, string? folderRelativePath = null)
     {
         EnsureVaultOpen();
         var safeName = SanitizeFileName(noteName);
@@ -130,8 +126,6 @@ public sealed class VaultService : IDisposable
         var folder = string.IsNullOrWhiteSpace(folderRelativePath)
             ? _vaultRoot!
             : GetFullPath(folderRelativePath);
-        Directory.CreateDirectory(folder);
-
         var targetPath = Path.Combine(folder, safeName);
         var baseName = Path.GetFileNameWithoutExtension(safeName);
         var counter = 1;
@@ -141,9 +135,27 @@ public sealed class VaultService : IDisposable
             counter++;
         }
 
+        return GetRelativePath(targetPath);
+    }
+
+    public async Task<string> CreateNoteAsync(
+        string noteName,
+        string? folderRelativePath = null,
+        string? initialContent = null,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureVaultOpen();
+        var relativePath = GetUniqueNotePath(noteName, folderRelativePath);
+        var targetPath = GetFullPath(relativePath);
+        var dir = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
         var content = initialContent ?? $"# {Path.GetFileNameWithoutExtension(targetPath)}\n\n";
         await File.WriteAllTextAsync(targetPath, content, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
-        return GetRelativePath(targetPath);
+        return relativePath;
     }
 
     public string CreateFolder(string folderName, string? parentRelativePath = null)

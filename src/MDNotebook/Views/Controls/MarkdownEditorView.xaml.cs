@@ -404,13 +404,28 @@ public sealed partial class MarkdownEditorView : UserControl
         }
     }
 
-    public void InsertText(string text)
+    public bool TryInsertText(string text, int? cursorOffset = null)
     {
-        if (_isReady)
+        if (!_isReady)
         {
-            PostMessage(new { type = "insertText", text });
-            FocusEditor();
+            return false;
         }
+
+        PostMessage(new { type = "insertText", text, cursorOffset });
+        FocusEditor();
+        return true;
+    }
+
+    public bool TryReplaceDocument(string text, int? cursorOffset = null)
+    {
+        if (!_isReady)
+        {
+            return false;
+        }
+
+        PostMessage(new { type = "replaceContent", text, cursorOffset });
+        FocusEditor();
+        return true;
     }
 
     private void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
