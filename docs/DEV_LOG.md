@@ -13,7 +13,7 @@
 - `Views/Pages/TemplatesPage.xaml.cs`、`Views/MainWindow.Dialogs.cs`：移除內建範本與套用範本 `ContentDialog` 容器的固定寬度（`Width = 540`／`520`），改用 `HorizontalAlignment.Stretch` 並明確停用 `ScrollViewer` 水平捲動，避免內容寬度超過 WinUI 3 `ContentDialog` 預設最大內容寬度（500 DIP）。
 - `ViewModels/MainViewModel.cs`：`RefreshVaultCoreAsync` 改以 `SyncFileTreeNodes` 就地同步檔案樹節點（不再 `FileTree.Clear()` 全部重建），`OpenVaultAsync` 切換知識庫時先清空 `FileTree`。
 - `Views/MainWindow.xaml.cs`：`RevealActiveNoteInTreeAsync` 同步檢查 `TreeViewItem` 容器的 `IsExpanded` 狀態，確保新筆記所屬目錄正確展開。
-- 版本提升至 1.6.2。
+- 版本提升至 1.6.2；更新 `RELEASE_NOTES.md`，以 Self-Contained win-x64 建置 `MDNotebook-v1.6.2-win-x64.zip` 並發佈 GitHub Release。
 
 ### 問題與解法
 - WinUI 3 `ContentDialog` 預設 `ContentDialogMaxWidth` 為 548、內距左右各 24（可用內容寬度 500），子容器設 `Width = 540` 會導致右側超出對話框 → 移除固定寬度改為自動延展並關閉水平捲動。
