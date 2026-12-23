@@ -21,6 +21,7 @@
 - `src/MDNotebook/Assets/Web/graph.js`：滾輪縮放改以游標位置為錨點、點擊節點新增 5px 拖曳門檻、並於 `hoveredNode` 變更時快取 `cachedNeighbors` 集合。
 - `Directory.Build.props`：版本遞增至 `1.6.13`。
 - `README.md`、`docs/ARCHITECTURE.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`：同步更新至 `1.6.13`，補齊 `1.6.10`–`1.6.13` 紀錄與本版發行說明。
+- 發佈 GitHub Release `v1.6.13`，以 Self-Contained win-x64 建置 `MDNotebook-v1.6.13-win-x64.zip` 並附上本版更新說明。
 
 ### 問題與解法
 - 移除 `Microsoft.Extensions.Hosting` 後直接明確引用 `Microsoft.Extensions.DependencyInjection`，避免依賴間接傳遞套件。
