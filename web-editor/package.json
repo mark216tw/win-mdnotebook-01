@@ -2,8 +2,10 @@
   "name": "mdnotebook-web-editor",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "test": "node --test"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.6",

@@ -327,4 +327,13 @@
   <data name="TP_BuiltInAdded" xml:space="preserve"><value>已加入內建範本：{0}</value></data>
   <data name="TP_BuiltInFailed" xml:space="preserve"><value>加入內建範本失敗：{0}</value></data>
   <data name="Action_Close" xml:space="preserve"><value>關閉</value></data>
+  <data name="Filter_AllFolders" xml:space="preserve"><value>（所有資料夾）</value></data>
+  <data name="Filter_AllTags" xml:space="preserve"><value>（所有標籤）</value></data>
+  <data name="Frontmatter_KeyPlaceholder" xml:space="preserve"><value>屬性名稱</value></data>
+  <data name="Frontmatter_ValuePlaceholder" xml:space="preserve"><value>屬性值…</value></data>
+  <data name="Frontmatter_ListValuePlaceholder" xml:space="preserve"><value>以逗號分隔多筆值…</value></data>
+  <data name="Frontmatter_IsList" xml:space="preserve"><value>清單</value></data>
+  <data name="Frontmatter_IsListName" xml:space="preserve"><value>清單類型</value></data>
+  <data name="Frontmatter_RemoveName" xml:space="preserve"><value>移除屬性</value></data>
+  <data name="Frontmatter_RemoveTip" xml:space="preserve"><value>移除此屬性</value></data>
 </root>

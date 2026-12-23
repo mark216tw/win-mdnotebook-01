@@ -28,6 +28,8 @@ public sealed partial class MarkdownEditorView : UserControl
 
     private bool _isReady;
     private bool _isInitializing;
+    private Task? _initTask;
+    private bool _frontmatterDirty;
     private string? _pendingContent;
     private string? _pendingDocId;
     private string _currentContent = string.Empty;
@@ -69,17 +71,28 @@ public sealed partial class MarkdownEditorView : UserControl
     {
         if (!DeferInitialization)
         {
-            EnsureInitialized();
+            _ = EnsureInitializedAsync();
         }
     }
 
-    public async void EnsureInitialized()
+    public Task EnsureInitializedAsync()
     {
-        if (_isInitializing || EditorWebView.CoreWebView2 is not null)
+        if (EditorWebView.CoreWebView2 is not null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
+        if (_isInitializing && _initTask is not null)
+        {
+            return _initTask;
+        }
+
+        _initTask = InitializeCoreAsync();
+        return _initTask;
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         _isInitializing = true;
         try
         {
@@ -115,6 +128,7 @@ public sealed partial class MarkdownEditorView : UserControl
         catch (Exception ex)
         {
             _isInitializing = false;
+            _initTask = null;
             _logger?.LogError(ex, "初始化編輯器 WebView2 失敗");
         }
     }
@@ -135,14 +149,22 @@ public sealed partial class MarkdownEditorView : UserControl
 
     public void LoadDocument(string content, EditorViewMode mode, string? docId = null)
     {
-        EnsureInitialized();
+        _ = EnsureInitializedAsync();
         _currentMode = mode;
         _pendingContent = content;
         _pendingDocId = docId;
         _currentContent = content;
         _currentDocId = docId;
         UpdateModeButtonVisuals();
-        RebuildFrontmatterUi(content);
+        if (FrontmatterPanel.Visibility == Visibility.Visible)
+        {
+            RebuildFrontmatterUi(content);
+            _frontmatterDirty = false;
+        }
+        else
+        {
+            _frontmatterDirty = true;
+        }
 
         if (_isReady)
         {
@@ -652,9 +674,10 @@ public sealed partial class MarkdownEditorView : UserControl
     private void OnTogglePropertiesClick(object sender, RoutedEventArgs e)
     {
         var show = FrontmatterPanel.Visibility != Visibility.Visible;
-        if (show)
+        if (show && (_frontmatterDirty || _frontmatterRowControls.Count == 0))
         {
             RebuildFrontmatterUi(_currentContent);
+            _frontmatterDirty = false;
         }
 
         FrontmatterPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
@@ -710,33 +733,36 @@ public sealed partial class MarkdownEditorView : UserControl
         rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        var keyPlaceholder = ResourceHelper.GetString("Frontmatter_KeyPlaceholder", "屬性名稱");
         var keyBox = new TextBox
         {
             Text = prop.Key,
-            PlaceholderText = "屬性名稱",
+            PlaceholderText = keyPlaceholder,
             FontSize = 12,
         };
-        AutomationProperties.SetName(keyBox, "屬性名稱");
+        AutomationProperties.SetName(keyBox, keyPlaceholder);
         Grid.SetColumn(keyBox, 0);
 
         var valueBox = new TextBox
         {
             Text = prop.Value,
-            PlaceholderText = prop.IsList ? "以逗號分隔多筆值…" : "屬性值…",
+            PlaceholderText = prop.IsList
+                ? ResourceHelper.GetString("Frontmatter_ListValuePlaceholder", "以逗號分隔多筆值…")
+                : ResourceHelper.GetString("Frontmatter_ValuePlaceholder", "屬性值…"),
             FontSize = 12,
         };
-        AutomationProperties.SetName(valueBox, "屬性值");
+        AutomationProperties.SetName(valueBox, ResourceHelper.GetString("Frontmatter_ValuePlaceholder", "屬性值…"));
         Grid.SetColumn(valueBox, 1);
 
         var isListCheck = new CheckBox
         {
-            Content = "清單",
+            Content = ResourceHelper.GetString("Frontmatter_IsList", "清單"),
             IsChecked = prop.IsList,
             MinWidth = 0,
             VerticalAlignment = VerticalAlignment.Center,
             FontSize = 12,
         };
-        AutomationProperties.SetName(isListCheck, "清單類型");
+        AutomationProperties.SetName(isListCheck, ResourceHelper.GetString("Frontmatter_IsListName", "清單類型"));
         Grid.SetColumn(isListCheck, 2);
 
         var removeBtn = new Button
@@ -745,8 +771,8 @@ public sealed partial class MarkdownEditorView : UserControl
             Padding = new Thickness(6, 4, 6, 4),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        AutomationProperties.SetName(removeBtn, "移除屬性");
-        ToolTipService.SetToolTip(removeBtn, "移除此屬性");
+        AutomationProperties.SetName(removeBtn, ResourceHelper.GetString("Frontmatter_RemoveName", "移除屬性"));
+        ToolTipService.SetToolTip(removeBtn, ResourceHelper.GetString("Frontmatter_RemoveTip", "移除此屬性"));
         Grid.SetColumn(removeBtn, 3);
 
         var entry = (keyBox, valueBox, isListCheck);

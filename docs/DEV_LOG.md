@@ -4,6 +4,178 @@
 
 ---
 
+## 2026-12-23 - v1.6.9
+
+### 目標
+修正 `v1.6.8` 啟動時因找不到 `MUX_TreeViewItemStyle` 資源而閃退的問題。
+
+### 變更
+- `src/MDNotebook/Styles/SharedStyles.xaml`：移除 `VaultTreeViewItemStyle` 上的 `BasedOn="{StaticResource MUX_TreeViewItemStyle}"`，改為直接宣告預設 `Setter`（`Padding`、`Background`、`BorderBrush`、`BorderThickness`、`GlyphBrush`、`MinHeight`、`CornerRadius`、`FocusVisualMargin`、`HorizontalContentAlignment`、`VerticalContentAlignment`）。
+- `Directory.Build.props`：版本遞增至 `1.6.9`。
+- `README.md`、`docs/ARCHITECTURE.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`：同步更新至 `1.6.9`，並補齊 `1.6.3`–`1.6.9` 的版本紀錄與發行說明。
+
+### 問題與解法
+- 啟動日誌顯示 `XamlParseException: Cannot find a Resource with the Name/Key MUX_TreeViewItemStyle`（WinUI 3 內部樣式鍵未對外公開）→ 移除 `BasedOn` 並直接列出對應屬性 `Setter`。
+
+### 待辦
+- 無。
+
+---
+
+## 2026-12-23 - v1.6.8
+
+### 目標
+縮小檔案總管清單中每個文件與資料夾圖示相對於左側欄邊緣的距離。
+
+### 變更
+- `src/MDNotebook/Styles/SharedStyles.xaml`：新增 `VaultTreeViewItemStyle`（基於 `MUX_TreeViewItemStyle`），將 `ExpandCollapseChevron` 的左右內距從 `14,0` 調整為 `6,0,4,0`（多選模式為 `0,0,4,0`），並保留所有視覺狀態、多選、拖曳與無障礙設定。
+- `src/MDNotebook/Views/MainWindow.xaml`：`VaultTreeView` 的 `TreeViewItem` 套用 `VaultTreeViewItemStyle`，並將內容 `StackPanel` 的內距從 `2,3` 調整為 `0,3`。
+- `Directory.Build.props`：版本遞增至 `1.6.8`。
+
+### 問題與解法
+- WinUI 3 預設 `TreeViewItem` 的 `ExpandCollapseChevron` 即使在無子項目的文件節點（箭頭隱藏）上仍保留 `Padding="14,0"`（28 DIP），加上 `TreeViewItemPresenterMargin`（4 DIP）與 `StackPanel` 內距（2 DIP），導致根目錄文件圖示距離邊緣過遠 → 透過自訂 `VaultTreeViewItemStyle` 縮小 `ExpandCollapseChevron` 內距，將根目錄文件圖示距左側欄邊緣縮短 20 DIP（34 → 14 DIP）。
+
+### 待辦
+- 無。
+
+---
+
+## 2026-12-23 - v1.6.7
+
+### 目標
+修正即時預覽的標題（H1–H6）未顯示粗體的問題，使其與閱讀模式一致。
+
+### 變更
+- `src/MDNotebook/Assets/Web/editor.css`：
+  - 移除 `#editor-host .cm-line` 上的 `font-weight: 400;`（改由 `#editor-host .cm-content` 繼承）。
+  - 將 `.md-h1`–`.md-h6` 提升為 `#editor-host .cm-line.md-h*`，確保字重、字級、顏色與底線完全生效，與閱讀模式一致。
+- `Directory.Build.props`：版本遞增至 `1.6.7`。
+
+### 問題與解法
+- `#editor-host .cm-line` 的 CSS 特異性（`1,1,0`）高於 `.md-h1`–`.md-h6`（`0,1,0`），導致標題的 `font-weight` 被覆蓋為 `400` → 移除 `.cm-line` 上的 `font-weight: 400` 並提升標題選擇器特異性。
+
+### 待辦
+- 無。
+
+---
+
+## 2026-12-23 - v1.6.6
+
+### 目標
+1. 為閱讀模式的程式碼區塊加入離線語法上色。
+2. 修正即時預覽文字比閱讀模式粗的問題。
+3. 修正即時預覽行距與閱讀模式不一致的問題。
+
+### 變更
+- `src/MDNotebook/Assets/Web/editor.css`：
+  - 將 `.cm-editor`、`.cm-scroller`、`.cm-content`、`.cm-line` 改為 `#editor-host .cm-*` 選擇器以提升特異性，確保覆蓋 CodeMirror 6 動態注入的 `baseTheme`（原本 `.cm-scroller` 的 `font-family: monospace` 與 `line-height: 1.4` 蓋過了 `editor.css`，導致中文字型落回系統等寬字型而顯得較粗，且行距被鎖在 `1.4`）。
+  - 明確指定 `#editor-host .cm-editor`、`.cm-scroller`、`.cm-content`、`.cm-line` 與 `#reading-view` 的 `font-weight: 400`。
+  - 新增 `.syn-keyword`、`.syn-string`、`.syn-number`、`.syn-comment`、`.syn-function`、`.syn-type`、`.syn-variable`、`.syn-operator` 語法上色樣式（共用 `--syn-*` 主題變數）。
+- `web-editor/src/editor.js`：
+  - 移除 `mdHighlightStyle` 中 `tags.heading` 的 `fontWeight: '700'` 與 `color` 覆寫，讓 `.md-h1`–`.md-h6` 正確套用各自的字重與顏色（與閱讀模式一致）。
+  - 運用既有的 `@codemirror/language`（`LanguageDescription`）、`@codemirror/language-data`（`languages`）與 `@lezer/highlight`（`highlightCode`、`tagHighlighter`）在閱讀模式對 fenced code blocks 進行離線語法上色（無新增依賴，並使用 DOM `createTextNode` / `span.textContent` 建構避免 XSS）。
+  - `prepareExportHtml` 一併匯出 `--syn-*` 變數與 `.syn-*` 樣式。
+- `Directory.Build.props`：版本遞增至 `1.6.6`。
+
+### 問題與解法
+- CodeMirror 6 透過 `style-mod` 在 `<head>` 動態注入 `.ͼ1 .cm-scroller`（特異性 `0,2,0`），覆蓋了 `editor.css` 的 `.cm-scroller`（`0,1,0`）→ 改以 `#editor-host .cm-scroller`（`1,1,0`）確保 `font-family`、`line-height` 與 `.cm-line` 內距一律生效。
+
+### 待辦
+- 無。
+
+---
+
+## 2026-12-23 - v1.6.5
+
+### 目標
+統一即時預覽（Live Preview）與閱讀模式（Reading View）的排版、標題層級、水平對齊與元件外觀。
+
+### 變更
+- `src/MDNotebook/Assets/Web/editor.css`：
+  - 移除 `.cm-line` 與 `.md-h1`–`.md-h6` 的 `4px` 左右內距，對齊閱讀模式與區塊元件邊界；統一 `.cm-scroller` 與 `#reading-view` 底部內距為 `120px`。
+  - 補齊 `#reading-view` 的 `h1`–`h6` 行高、字級、字重、顏色、字距與底線（與 `.md-h1`–`.md-h6` 完全一致），並修正第一個標題的 `padding-top: 4px`。
+  - 調整 `#reading-view` 段落／清單／引言／程式碼區塊／表格／Mermaid 的間距與圓角，並將 `.reading-math-block` 套用與 `.md-math-block` 相同的置中與內距樣式。
+  - 閱讀模式無序清單項目符號套用強調色、核取方塊套用與即時預覽一致的樣式。
+- `web-editor/src/editor.js`：
+  - 於 `renderReadingView` 透過 `TreeWalker` 將行內 `#tag` 渲染為 `.md-tag-pill` 標籤膠囊（跳過程式碼、標題、連結、Frontmatter、數學公式與色碼）。
+  - 為已完成待辦事項（`input[type="checkbox"]:checked`）的文字加上 `.md-task-done` 刪除線與弱化色（停在巢狀清單之前）。
+  - 重新打包 `Assets/Web/editor.bundle.js`。
+- `Directory.Build.props`：版本遞增至 `1.6.5`。
+
+### 問題與解法
+- 閱讀模式標題未指定 `line-height` 而繼承內文 `1.75`，且 `h4`–`h6` 落回瀏覽器預設字級與顏色 → 改為與即時預覽完全相同的樣式數值與 `::after` 底線定位。
+- 閱讀模式 `pre` 內文字雙重縮小風險與行高過高 → 將 `font-size: 0.88em; line-height: 1.6;` 移至 `pre`，`pre > code` 設回 `1em`。
+
+### 待辦
+- 若希望單一換行（Enter）在閱讀模式也保留換行（如同 Obsidian 關閉嚴格換行），可再評估是否新增設定開關切換 `marked` 的 `breaks` 選項。
+
+---
+
+## 2026-12-23 - v1.6.4
+
+### 目標
+執行高投資報酬率（ROI）的效能、穩定性、架構模組化與測試覆蓋優化。
+
+### 變更
+- **UI 與效能**：
+  - `Views/Controls/MarkdownEditorView.xaml.cs`：Frontmatter 屬性面板改為展開時才延遲重建 UI（`_frontmatterDirty`）；移除硬編碼字串，改由 `Strings/zh-Hant/Resources.resw` 讀取。
+  - `Views/Pages/SettingsPage.xaml.cs`：`LoadVersionInfo()` 改讀 `AssemblyInformationalVersionAttribute`（不再誤顯示 `AssemblyVersion`）。
+  - `Views/Controls/MarkdownEditorView.xaml.cs`、`Views/Controls/GraphViewControl.xaml.cs`：對外公開的 `EnsureInitialized` 改為 `Task EnsureInitializedAsync()` 並快取初始化 Task，避免競態與 `async void`。
+- **索引與搜尋**：
+  - `MDNotebook.Core/Models/AppSettings.cs`：新增 `ExcludeTemplatesFromIndex`（預設 `true`）。
+  - `MDNotebook.Core/Services/VaultIndexService*.cs`：拆分為 `VaultIndexService.cs`、`VaultIndexService.Search.cs`、`VaultIndexService.Graph.cs`；新增 `SetExcludedFolders` 排除範本資料夾索引；標籤篩選改用 SQL `EXISTS` 子查詢取代大型 `IN` 清單；行掃描改用 `AsSpan().EnumerateLines()` 降低配置。
+  - `tests/MDNotebook.Tests/VaultServiceAndIndexTests.cs`：新增排除資料夾索引單元測試。
+- **架構拆分**：
+  - `Views/MainWindow.xaml.cs` 拆分為 `MainWindow.xaml.cs`、`MainWindow.FileTree.cs`、`MainWindow.Tabs.cs`、`MainWindow.SearchAndShortcuts.cs`；資料夾／標籤篩選標籤移至 `.resw`。
+  - `ViewModels/MainViewModel.cs` 拆分為 `MainViewModel.cs`、`MainViewModel.TabsAndLinks.cs`、`MainViewModel.SearchAndGraph.cs`，並串接 `ExcludeTemplatesFromIndex`。
+- **前端編輯器模組化與測試**：
+  - `web-editor/src/` 抽出 `utils.js` 與 `block-scanner.js`，並重新打包 `Assets/Web/editor.bundle.js`。
+  - 新增 `web-editor/test/editor-utils.test.mjs` 並加入 `npm test`（`node --test`）腳本。
+- **文件與版本**：版本提升至 `1.6.4`，同步更新 `README.md` 與 `docs/ARCHITECTURE.md`。
+
+### 問題與解法
+- `SettingsPage` 原本讀取 `Assembly.GetName().Version`，顯示 `1.6.0` 而非 `1.6.4` → 改讀 `AssemblyInformationalVersionAttribute` 並去除 `+sha` 後綴。
+
+### 待辦
+- 評估是否為 `sanitizeHtml` 補上 DOM-based 測試（例如 jsdom）。
+
+---
+
+## 2026-12-23 - v1.6.3
+
+### 目標
+修正 `dotnet build` 因 `YamlDotNet` 16.3.0 已知弱點觸發 `NU1903`（`TreatWarningsAsErrors`）而失敗的問題。
+
+### 變更
+- `Directory.Packages.props`：將 `YamlDotNet` 由 `16.3.0` 升級至 `18.1.2`（修補 GHSA-r5w3-c3gf-w53h / CVE-2026-142212）。
+
+### 問題與解法
+- `error NU1903`：套件 `YamlDotNet` 16.3.0 具有高嚴重性弱點 GHSA-r5w3-c3gf-w53h → 依安全公告升級至修補版本 `18.1.2`；專案僅使用 `IDeserializer` 與 `DeserializerBuilder`，API 相容無須修改程式碼。
+
+### 待辦
+- 無。
+
+---
+
+## 2026-12-22 - v1.6.3
+
+### 目標
+修正檔案總管側邊欄縮窄時標題文字與工具列按鈕重疊，以及即時、原始碼、閱讀三種檢視模式頂部出現多餘空白行的問題。
+
+### 變更
+- `Views/MainWindow.xaml`、`Views/MainWindow.xaml.cs`：為檔案總管標題列（`FilesHeaderGrid` 與 `FilesHeaderActions`）加入 `SizeChanged` 處理，動態計算標題文字與右側工具列按鈕所需寬度；當可用寬度不足時自動隱藏「檔案總管」標題文字，並快取標題寬度以確保拉寬後正確恢復顯示。
+- `Assets/Web/editor.css`：將 `.cm-scroller` 與 `#reading-view` 的上方內距由 `32px` 調整為 `10px`，移除 `.cm-content` 預設上方內距與 `#reading-view > :first-child` 上方外距，並縮減第一行標題的 `padding-top`。
+- `Directory.Build.props`：版本提升至 1.6.3。
+
+### 問題與解法
+- WinUI 3 中 `Collapsed` 元素呼叫 `Measure` 會回傳 `0` → 快取標題在 `Visible` 狀態量測到的寬度，拉寬時才能正確判斷是否重新顯示。
+- `#reading-view` 內部首個元素（如 `h1`、`p`）的 `margin-top` 不會與容器折疊，會疊加在頂部 `padding` 之上 → 加上 `#reading-view > :first-child { margin-top: 0; }`。
+
+### 待辦
+- 已於 2026-12-23 將 `YamlDotNet` 升級至 `18.1.2`，`NU1903` 建置錯誤已解除。
+
+---
+
 ## 2026-12-11 - v1.6.2
 
 ### 目標

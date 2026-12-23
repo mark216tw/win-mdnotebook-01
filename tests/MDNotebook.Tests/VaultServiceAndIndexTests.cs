@@ -301,6 +301,31 @@ public sealed class VaultServiceAndIndexTests : IDisposable
         Assert.DoesNotContain(depth2.Nodes, n => n.Id == "D.md");
     }
 
+    [Fact]
+    public async Task ExcludedFolders_AreOmittedFromIndexAndRemovedWhenNewlyExcluded()
+    {
+        var parser = new MarkdownParserService();
+        using var vault = new VaultService(parser, NullLogger<VaultService>.Instance);
+        vault.OpenVault(_vaultDir);
+
+        await vault.SaveNoteAsync("Note.md", "# Note\n內文");
+        await vault.SaveNoteAsync("Templates/Meeting.md", "# 會議範本\n{{title}}");
+
+        var index = new VaultIndexService(vault, parser, NullLogger<VaultIndexService>.Instance, _dbDir);
+        await index.InitializeAndIndexVaultAsync();
+        Assert.Equal(2, (await index.GetAllNoteSummariesAsync()).Count);
+
+        index.SetExcludedFolders(["Templates"]);
+        await index.InitializeAndIndexVaultAsync();
+
+        var summaries = await index.GetAllNoteSummariesAsync();
+        Assert.Single(summaries);
+        Assert.Equal("Note.md", summaries[0].RelativePath);
+
+        await index.IndexSingleNoteAsync("Templates/New.md", "# New");
+        Assert.Single(await index.GetAllNoteSummariesAsync());
+    }
+
     public void Dispose()
     {
         try

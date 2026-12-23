@@ -87,29 +87,49 @@ html, body {
   overflow-y: auto;
 }
 
+.syn-keyword { color: var(--syn-keyword); font-weight: 500; }
+.syn-string { color: var(--syn-string); }
+.syn-number { color: var(--syn-number); }
+.syn-comment { color: var(--syn-comment); font-style: italic; }
+.syn-function { color: var(--syn-function); }
+.syn-type { color: var(--syn-type); }
+.syn-variable { color: var(--syn-variable); }
+.syn-operator { color: var(--syn-operator); }
+
 /* =========================================================
    CodeMirror 6 Base & Layout
+   Scoped under #editor-host so rules always beat CodeMirror's
+   dynamically injected baseTheme (.ͼ1 .cm-scroller etc.).
    ========================================================= */
 
-.cm-editor {
+#editor-host .cm-editor {
   height: 100%;
   background: var(--md-bg);
   color: var(--md-text-primary);
   font-family: var(--md-font-family);
   font-size: var(--md-font-size);
+  font-weight: 400;
 }
 
-.cm-scroller {
-  padding: 32px 10% 140px 10%;
+#editor-host .cm-scroller {
+  padding: 10px 10% 120px 10%;
   line-height: var(--md-line-height);
   font-family: var(--md-font-family);
+  font-size: var(--md-font-size);
+  font-weight: 400;
 }
 
-body.readable-line-length .cm-scroller {
-  padding: 32px 28px 140px 28px;
+body.readable-line-length #editor-host .cm-scroller {
+  padding: 10px 28px 120px 28px;
 }
 
-body.readable-line-length .cm-content {
+#editor-host .cm-content {
+  padding: 0;
+  font-family: var(--md-font-family);
+  font-weight: 400;
+}
+
+body.readable-line-length #editor-host .cm-content {
   max-width: 780px;
   margin: 0 auto;
 }
@@ -117,8 +137,8 @@ body.readable-line-length .cm-content {
 /* CodeMirror 6 measures .cm-line via getBoundingClientRect().height,
    which excludes CSS vertical margins. Never put margin-top/margin-bottom
    on .cm-line or line-decoration classes, or posAtCoords() will drift upward. */
-.cm-line {
-  padding: 1px 4px;
+#editor-host .cm-line {
+  padding: 1px 0;
   margin: 0;
 }
 
@@ -148,78 +168,90 @@ body.readable-line-length .cm-content {
    Live Preview Headings & Typography
    ========================================================= */
 
-.md-h1 {
+#editor-host .cm-line.md-h1 {
   font-size: 1.9em;
   font-weight: 750;
   line-height: 1.3;
   letter-spacing: -0.02em;
-  padding: 18px 4px 14px 4px !important;
+  padding: 18px 0 14px 0 !important;
   position: relative;
   color: var(--md-text-primary);
 }
 
-.md-h1::after {
+#editor-host .cm-line.md-h1::after {
   content: "";
   position: absolute;
-  left: 4px;
-  right: 4px;
+  left: 0;
+  right: 0;
   bottom: 6px;
   height: 1px;
   background: color-mix(in srgb, var(--md-border) 75%, transparent);
   pointer-events: none;
 }
 
-.md-h2 {
+#editor-host .cm-line.md-h2 {
   font-size: 1.48em;
   font-weight: 700;
   line-height: 1.35;
   letter-spacing: -0.015em;
-  padding: 14px 4px 9px 4px !important;
+  padding: 14px 0 9px 0 !important;
   position: relative;
   color: var(--md-text-primary);
 }
 
-.md-h2::after {
+#editor-host .cm-line.md-h2::after {
   content: "";
   position: absolute;
-  left: 4px;
-  right: 4px;
+  left: 0;
+  right: 0;
   bottom: 4px;
   height: 1px;
   background: color-mix(in srgb, var(--md-border) 42%, transparent);
   pointer-events: none;
 }
 
-.md-h3 {
+#editor-host .cm-line.md-h3 {
   font-size: 1.24em;
   font-weight: 650;
   line-height: 1.4;
   letter-spacing: -0.01em;
-  padding: 10px 4px 3px 4px !important;
+  padding: 10px 0 3px 0 !important;
   color: var(--md-text-primary);
 }
 
-.md-h4 {
+#editor-host .cm-line.md-h4 {
   font-size: 1.1em;
   font-weight: 650;
-  padding: 6px 4px 2px 4px !important;
+  line-height: 1.45;
+  padding: 6px 0 2px 0 !important;
   color: var(--md-text-primary);
 }
 
-.md-h5 {
+#editor-host .cm-line.md-h5 {
   font-size: 1.0em;
   font-weight: 600;
-  padding: 4px 4px 2px 4px !important;
+  line-height: 1.5;
+  padding: 4px 0 2px 0 !important;
   color: var(--md-text-secondary);
 }
 
-.md-h6 {
+#editor-host .cm-line.md-h6 {
   font-size: 0.92em;
   font-weight: 600;
+  line-height: 1.5;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  padding: 4px 4px 2px 4px !important;
+  padding: 4px 0 2px 0 !important;
   color: var(--md-text-muted);
+}
+
+.cm-content > .cm-line.md-h1:first-child,
+.cm-content > .cm-line.md-h2:first-child,
+.cm-content > .cm-line.md-h3:first-child,
+.cm-content > .cm-line.md-h4:first-child,
+.cm-content > .cm-line.md-h5:first-child,
+.cm-content > .cm-line.md-h6:first-child {
+  padding-top: 4px !important;
 }
 
 .md-bold {
@@ -475,7 +507,7 @@ body.readable-line-length .cm-content {
 }
 
 #reading-view table {
-  margin: 14px 0;
+  margin: 8px 0;
 }
 
 .md-table-widget th,
@@ -619,11 +651,16 @@ body.readable-line-length .cm-content {
   display: block;
 }
 
-.md-math-block {
+.md-math-block,
+.reading-math-block {
   padding: 18px 12px;
   margin: 0;
   text-align: center;
   overflow-x: auto;
+}
+
+.reading-math-block .katex-display {
+  margin: 0;
 }
 
 .cm-editor .md-math-block,
@@ -664,7 +701,7 @@ body.readable-line-length .cm-content {
 }
 
 #reading-view .md-mermaid-block {
-  margin: 12px 0;
+  margin: 10px 0;
 }
 
 /* =========================================================
@@ -887,72 +924,155 @@ body.readable-line-length .cm-content {
    ========================================================= */
 
 #reading-view {
-  padding: 32px 10% 120px 10%;
+  padding: 10px 10% 120px 10%;
   max-width: 100%;
+  font-weight: 400;
 }
 
 body.readable-line-length #reading-view {
-  padding: 32px max(28px, calc((100% - 780px) / 2)) 120px max(28px, calc((100% - 780px) / 2));
+  padding: 10px max(28px, calc((100% - 780px) / 2)) 120px max(28px, calc((100% - 780px) / 2));
+}
+
+#reading-view > :first-child {
+  margin-top: 0;
 }
 
 #reading-view h1 {
   font-size: 1.9em;
   font-weight: 750;
+  line-height: 1.3;
   letter-spacing: -0.02em;
-  margin-top: 1.1em;
-  margin-bottom: 0.6em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid color-mix(in srgb, var(--md-border) 75%, transparent);
+  margin: 0;
+  padding: 18px 0 14px 0;
+  position: relative;
+  color: var(--md-text-primary);
+}
+
+#reading-view h1::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  height: 1px;
+  background: color-mix(in srgb, var(--md-border) 75%, transparent);
+  pointer-events: none;
 }
 
 #reading-view h2 {
   font-size: 1.48em;
   font-weight: 700;
+  line-height: 1.35;
   letter-spacing: -0.015em;
-  margin-top: 1.4em;
-  margin-bottom: 0.55em;
-  padding-bottom: 0.25em;
-  border-bottom: 1px solid color-mix(in srgb, var(--md-border) 42%, transparent);
+  margin: 0;
+  padding: 14px 0 9px 0;
+  position: relative;
+  color: var(--md-text-primary);
+}
+
+#reading-view h2::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 4px;
+  height: 1px;
+  background: color-mix(in srgb, var(--md-border) 42%, transparent);
+  pointer-events: none;
 }
 
 #reading-view h3 {
   font-size: 1.24em;
   font-weight: 650;
-  margin-top: 1.25em;
-  margin-bottom: 0.45em;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  margin: 0;
+  padding: 10px 0 3px 0;
+  color: var(--md-text-primary);
 }
 
-#reading-view h4, #reading-view h5, #reading-view h6 {
+#reading-view h4 {
+  font-size: 1.1em;
+  font-weight: 650;
+  line-height: 1.45;
+  margin: 0;
+  padding: 6px 0 2px 0;
   color: var(--md-text-primary);
-  margin-top: 1.1em;
-  margin-bottom: 0.4em;
+}
+
+#reading-view h5 {
+  font-size: 1.0em;
+  font-weight: 600;
+  line-height: 1.5;
+  margin: 0;
+  padding: 4px 0 2px 0;
+  color: var(--md-text-secondary);
+}
+
+#reading-view h6 {
+  font-size: 0.92em;
+  font-weight: 600;
+  line-height: 1.5;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 0;
+  padding: 4px 0 2px 0;
+  color: var(--md-text-muted);
+}
+
+#reading-view > h1:first-child,
+#reading-view > h2:first-child,
+#reading-view > h3:first-child,
+#reading-view > h4:first-child,
+#reading-view > h5:first-child,
+#reading-view > h6:first-child {
+  padding-top: 4px;
 }
 
 #reading-view p {
-  margin: 0.7em 0;
+  margin: 0.45em 0;
 }
 
 #reading-view ul, #reading-view ol {
-  padding-left: 1.6em;
-  margin: 0.6em 0;
+  padding-left: 1.5em;
+  margin: 0.4em 0;
 }
 
 #reading-view li {
-  margin: 0.25em 0;
+  margin: 0.15em 0;
+}
+
+#reading-view ul > li::marker {
+  color: var(--md-accent);
+}
+
+#reading-view li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.2em;
+}
+
+#reading-view li > input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--md-accent);
+  vertical-align: -2px;
+  margin-right: 5px;
 }
 
 #reading-view pre {
   position: relative;
   background: var(--md-code-bg);
   border: 1px solid color-mix(in srgb, var(--md-border) 80%, transparent);
-  border-radius: 10px;
-  padding: 16px 18px;
+  border-radius: 8px;
+  font-size: 0.88em;
+  line-height: 1.6;
+  padding: 12px 16px;
   overflow-x: auto;
-  margin: 14px 0;
+  margin: 10px 0;
 }
 
 #reading-view pre.has-lang {
-  padding-top: 34px;
+  padding-top: 32px;
 }
 
 .code-lang-label {
@@ -1000,6 +1120,11 @@ body.readable-line-length #reading-view {
   font-size: 0.88em;
 }
 
+#reading-view pre > code {
+  font-size: 1em;
+  line-height: 1.6;
+}
+
 #reading-view :not(pre) > code {
   background: var(--md-code-bg);
   border: 1px solid color-mix(in srgb, var(--md-border) 65%, transparent);
@@ -1011,9 +1136,9 @@ body.readable-line-length #reading-view {
 #reading-view blockquote {
   border-left: 3px solid var(--md-accent);
   background: color-mix(in srgb, var(--md-card) 60%, transparent);
-  border-radius: 0 8px 8px 0;
-  margin: 14px 0;
-  padding: 8px 16px;
+  border-radius: 0 6px 6px 0;
+  margin: 10px 0;
+  padding: 6px 14px;
   color: var(--md-text-secondary);
 }
 

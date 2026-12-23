@@ -70,7 +70,10 @@ public sealed partial class SettingsPage : UserControl
     private void LoadVersionInfo()
     {
         var assembly = Assembly.GetExecutingAssembly();
-        var version = assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        var infoVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        var version = string.IsNullOrWhiteSpace(infoVersion)
+            ? assembly.GetName().Version?.ToString(3) ?? "1.0.0"
+            : infoVersion.Split('+', 2)[0];
         var fileVersion = FileVersionInfo.GetVersionInfo(assembly.Location).FileVersion ?? "1.0.0.0";
         VersionText.Text = $"版本：{version}";
         FileVersionText.Text = $"檔案版本：{fileVersion} ｜ WinUI 3 / .NET 10";

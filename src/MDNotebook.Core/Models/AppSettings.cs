@@ -19,6 +19,7 @@ public sealed class AppSettings
     public string DailyNoteTemplatePath { get; set; } = string.Empty;
     public string NewNoteTemplatePath { get; set; } = string.Empty;
     public string TemplatesFolder { get; set; } = "Templates";
+    public bool ExcludeTemplatesFromIndex { get; set; } = true;
     public FileSortOrder FileSortOrder { get; set; } = FileSortOrder.NameAsc;
     public bool ShowOrphansInGraph { get; set; } = true;
     public bool ShowUnresolvedInGraph { get; set; } = true;

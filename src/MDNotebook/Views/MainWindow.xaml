@@ -215,9 +215,21 @@
                         </Grid.RowDefinitions>
 
                         <Border Padding="12,8" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="0,0,0,1">
-                            <Grid>
-                                <TextBlock x:Uid="MW_FilesHeader" Text="檔案總管" Style="{StaticResource SectionHeaderTextStyle}" VerticalAlignment="Center" />
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="2">
+                            <Grid x:Name="FilesHeaderGrid" SizeChanged="OnFilesHeaderGridSizeChanged">
+                                <TextBlock
+                                    x:Name="FilesHeaderTitle"
+                                    x:Uid="MW_FilesHeader"
+                                    Text="檔案總管"
+                                    Style="{StaticResource SectionHeaderTextStyle}"
+                                    VerticalAlignment="Center"
+                                    HorizontalAlignment="Left"
+                                    TextWrapping="NoWrap" />
+                                <StackPanel
+                                    x:Name="FilesHeaderActions"
+                                    Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    Spacing="2"
+                                    SizeChanged="OnFilesHeaderGridSizeChanged">
                                     <Button Click="OnNewNoteClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="新增筆記" ToolTipService.ToolTip="新增筆記 (Ctrl+N)">
                                         <FontIcon Glyph="&#xE710;" FontSize="13" />
                                     </Button>
@@ -267,11 +279,12 @@
                             <TreeView.ItemTemplate>
                                 <DataTemplate x:DataType="vm:FileTreeNodeViewModel">
                                     <TreeViewItem
+                                        Style="{StaticResource VaultTreeViewItemStyle}"
                                         ItemsSource="{x:Bind Children}"
                                         IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
                                         Visibility="{x:Bind IsVisible, Mode=OneWay}"
                                         RightTapped="OnTreeItemRightTapped">
-                                        <StackPanel Orientation="Horizontal" Spacing="8" Padding="2,3">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" Padding="0,3">
                                             <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{ThemeResource AppTextSecondaryBrush}" />
                                             <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyTextStyle}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>

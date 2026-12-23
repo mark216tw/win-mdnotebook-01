@@ -18,6 +18,7 @@ public sealed partial class GraphViewControl : UserControl
     private readonly ILogger<GraphViewControl>? _logger;
     private bool _isReady;
     private bool _isInitializing;
+    private Task? _initTask;
     private GraphData? _pendingGraph;
     private string? _pendingCenterId;
     private ThemeColorTokens? _pendingTokens;
@@ -38,17 +39,28 @@ public sealed partial class GraphViewControl : UserControl
     {
         if (!DeferInitialization)
         {
-            EnsureInitialized();
+            _ = EnsureInitializedAsync();
         }
     }
 
-    public async void EnsureInitialized()
+    public Task EnsureInitializedAsync()
     {
-        if (_isInitializing || GraphWebView.CoreWebView2 is not null)
+        if (GraphWebView.CoreWebView2 is not null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
+        if (_isInitializing && _initTask is not null)
+        {
+            return _initTask;
+        }
+
+        _initTask = InitializeCoreAsync();
+        return _initTask;
+    }
+
+    private async Task InitializeCoreAsync()
+    {
         _isInitializing = true;
         try
         {
@@ -76,6 +88,7 @@ public sealed partial class GraphViewControl : UserControl
         catch (Exception ex)
         {
             _isInitializing = false;
+            _initTask = null;
             _logger?.LogError(ex, "初始化關聯圖譜 WebView2 失敗");
         }
     }
