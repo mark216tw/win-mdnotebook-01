@@ -15,7 +15,6 @@ public sealed class FileLoggerProvider : ILoggerProvider
     public FileLoggerProvider(string directory)
     {
         _directory = directory;
-        Directory.CreateDirectory(_directory);
     }
 
     public ILogger CreateLogger(string categoryName) => new FileLogger(_directory, categoryName, _writeLock);
@@ -59,6 +58,7 @@ public sealed class FileLoggerProvider : ILoggerProvider
             {
                 try
                 {
+                    Directory.CreateDirectory(directory);
                     File.AppendAllText(path, builder.AppendLine().ToString(), Encoding.UTF8);
                 }
                 catch

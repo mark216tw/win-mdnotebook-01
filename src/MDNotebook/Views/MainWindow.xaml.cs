@@ -27,6 +27,8 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<WorkspaceTabViewModel, PropertyChangedEventHandler> _tabPropertyHandlers = [];
     private readonly Dictionary<string, Func<Task>> _paletteCommands = [];
     private AppWindow? _appWindow;
+    private Views.Pages.SettingsPage? _settingsView;
+    private Views.Pages.TemplatesPage? _templatesView;
     private bool _isSyncingTabs;
     private bool _allowCloseWithoutPrompt;
     private GraphData? _renderedGlobalGraph;
@@ -116,8 +118,6 @@ public sealed partial class MainWindow : Window
         SyncVaultVisibility();
         SyncInspectorEmptyStates();
         SyncThemeToWebViews();
-        SettingsView.Bind(_viewModel);
-        RefreshFolderFilterOptions();
     }
 
     private void BindCollectionsAndEvents()
@@ -240,8 +240,6 @@ public sealed partial class MainWindow : Window
 
         GlobalGraphView.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
         LocalGraphView.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
-
-        SettingsView.EditorSettingsChanged += (_, _) => SyncThemeToWebViews();
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -461,23 +459,46 @@ public sealed partial class MainWindow : Window
         NoTabEmptyState.Visibility = active is null ? Visibility.Visible : Visibility.Collapsed;
         EditorView.Visibility = active?.Kind == TabKind.Note ? Visibility.Visible : Visibility.Collapsed;
         GlobalGraphView.Visibility = active?.Kind == TabKind.GlobalGraph ? Visibility.Visible : Visibility.Collapsed;
-        SettingsView.Visibility = active?.Kind == TabKind.Settings ? Visibility.Visible : Visibility.Collapsed;
-        TemplatesView.Visibility = active?.Kind == TabKind.Templates ? Visibility.Visible : Visibility.Collapsed;
         GraphToolbar.Visibility = active?.Kind == TabKind.GlobalGraph ? Visibility.Visible : Visibility.Collapsed;
+
+        if (active?.Kind == TabKind.Settings)
+        {
+            if (_settingsView is null)
+            {
+                _settingsView = new Views.Pages.SettingsPage();
+                _settingsView.EditorSettingsChanged += (_, _) => SyncThemeToWebViews();
+                TabContentGrid.Children.Add(_settingsView);
+            }
+
+            _settingsView.Visibility = Visibility.Visible;
+            _settingsView.Bind(_viewModel);
+        }
+        else if (_settingsView is not null)
+        {
+            _settingsView.Visibility = Visibility.Collapsed;
+        }
+
+        if (active?.Kind == TabKind.Templates)
+        {
+            if (_templatesView is null)
+            {
+                _templatesView = new Views.Pages.TemplatesPage();
+                TabContentGrid.Children.Add(_templatesView);
+            }
+
+            _templatesView.Visibility = Visibility.Visible;
+            _templatesView.Bind(_viewModel);
+        }
+        else if (_templatesView is not null)
+        {
+            _templatesView.Visibility = Visibility.Collapsed;
+        }
 
         if (active?.Kind == TabKind.GlobalGraph)
         {
             _ = GlobalGraphView.EnsureInitializedAsync();
             RefreshFolderFilterOptions();
             SyncGraphs();
-        }
-        else if (active?.Kind == TabKind.Settings)
-        {
-            SettingsView.Bind(_viewModel);
-        }
-        else if (active?.Kind == TabKind.Templates)
-        {
-            TemplatesView.Bind(_viewModel);
         }
 
         if (active is { Kind: TabKind.Note, RelativePath: not null })
@@ -824,6 +845,7 @@ public sealed partial class MainWindow : Window
     {
         if (_allowCloseWithoutPrompt)
         {
+            CleanupWebViews();
             return;
         }
 
@@ -846,6 +868,7 @@ public sealed partial class MainWindow : Window
         if (dirtyTabs.Count == 0)
         {
             await _viewModel.SettingsService.SaveAsync();
+            CleanupWebViews();
             return;
         }
 
@@ -880,6 +903,19 @@ public sealed partial class MainWindow : Window
             _allowCloseWithoutPrompt = true;
             Close();
         }
+    }
+
+    private void CleanupWebViews()
+    {
+        if (_appWindow is not null)
+        {
+            _appWindow.Closing -= OnAppWindowClosing;
+        }
+
+        EditorView.Cleanup();
+        SecondaryEditorView.Cleanup();
+        GlobalGraphView.Cleanup();
+        LocalGraphView.Cleanup();
     }
 
     // --- Event Handlers: Navigation & Panes ---

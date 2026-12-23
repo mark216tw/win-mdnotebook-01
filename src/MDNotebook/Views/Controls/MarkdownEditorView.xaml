@@ -370,9 +370,21 @@
         </Border>
 
         <!-- WebView2 所見即所得編輯器 -->
-        <WebView2
-            x:Name="EditorWebView"
-            Grid.Row="3"
-            DefaultBackgroundColor="Transparent" />
+        <Grid Grid.Row="3">
+            <WebView2
+                x:Name="EditorWebView"
+                DefaultBackgroundColor="Transparent" />
+
+            <!-- WebView2 載入中提示，避免啟動時呈現空白畫面 -->
+            <Grid
+                x:Name="EditorLoadingOverlay"
+                Background="{ThemeResource AppSurfaceBackgroundBrush}"
+                Visibility="Visible">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                    <ProgressRing IsActive="True" Width="28" Height="28" />
+                    <TextBlock Text="正在載入編輯器…" Style="{StaticResource MutedCaptionTextStyle}" />
+                </StackPanel>
+            </Grid>
+        </Grid>
     </Grid>
 </UserControl>

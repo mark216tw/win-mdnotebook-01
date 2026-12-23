@@ -96,11 +96,13 @@ public sealed partial class MarkdownEditorView : UserControl
         _isInitializing = true;
         try
         {
-            await EditorWebView.EnsureCoreWebView2Async();
+            var environment = await WebViewEnvironmentProvider.GetSharedAsync();
+            await EditorWebView.EnsureCoreWebView2Async(environment);
             var core = EditorWebView.CoreWebView2;
             if (core is null)
             {
                 _isInitializing = false;
+                EditorLoadingOverlay.Visibility = Visibility.Collapsed;
                 return;
             }
 
@@ -123,13 +125,69 @@ public sealed partial class MarkdownEditorView : UserControl
             }
 
             core.WebMessageReceived += OnWebMessageReceived;
+            core.NavigationStarting += OnNavigationStarting;
+            core.ProcessFailed += OnProcessFailed;
             EditorWebView.Source = new Uri("https://appassets.mdnotebook/editor.html");
         }
         catch (Exception ex)
         {
             _isInitializing = false;
             _initTask = null;
+            EditorLoadingOverlay.Visibility = Visibility.Collapsed;
             _logger?.LogError(ex, "初始化編輯器 WebView2 失敗");
+        }
+    }
+
+    private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
+            string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(uri.Host, "appassets.mdnotebook", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _logger?.LogWarning("已阻擋非預期的編輯器導航：{Uri}", args.Uri);
+        args.Cancel = true;
+    }
+
+    private void OnProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
+    {
+        _logger?.LogError("編輯器 WebView2 行程異常：{Kind}（原因：{Reason}）", args.ProcessFailedKind, args.Reason);
+        _isReady = false;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                {
+                    EditorLoadingOverlay.Visibility = Visibility.Collapsed;
+                    _isInitializing = false;
+                    _initTask = null;
+                }
+                else
+                {
+                    EditorLoadingOverlay.Visibility = Visibility.Visible;
+                    sender.Reload();
+                }
+            }
+            catch (Exception ex)
+            {
+                EditorLoadingOverlay.Visibility = Visibility.Collapsed;
+                _logger?.LogError(ex, "嘗試復原編輯器 WebView2 失敗");
+            }
+        });
+    }
+
+    public void Cleanup()
+    {
+        Loaded -= OnLoaded;
+        var core = EditorWebView.CoreWebView2;
+        if (core is not null)
+        {
+            core.WebMessageReceived -= OnWebMessageReceived;
+            core.NavigationStarting -= OnNavigationStarting;
+            core.ProcessFailed -= OnProcessFailed;
         }
     }
 
@@ -480,6 +538,7 @@ public sealed partial class MarkdownEditorView : UserControl
                         LoadDocument(_pendingContent, _currentMode, _pendingDocId);
                     }
 
+                    EditorLoadingOverlay.Visibility = Visibility.Collapsed;
                     break;
 
                 case "contentChanged":

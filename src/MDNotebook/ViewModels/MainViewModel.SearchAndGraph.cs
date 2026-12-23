@@ -336,7 +336,10 @@ public sealed partial class MainViewModel : ObservableObject
         {
             UpdateStatusBar(value);
             ActiveNoteContentLoaded?.Invoke(this, value);
-            _ = RefreshActiveNoteInspectorsAsync(value);
+            _ = RefreshActiveNoteInspectorsAsync(
+                value,
+                includeUnlinkedMentions: IsRightPaneOpen && ActiveRightPanel == RightPanelKind.Backlinks,
+                includeLocalGraph: IsRightPaneOpen && ActiveRightPanel == RightPanelKind.LocalGraph);
         }
         else
         {
@@ -424,7 +427,7 @@ public sealed partial class MainViewModel : ObservableObject
         };
     }
 
-    private async void ScheduleBackgroundParse(WorkspaceTabViewModel tab, string contentSnapshot)
+    private async Task ScheduleBackgroundParseAsync(WorkspaceTabViewModel tab, string contentSnapshot)
     {
         CancelPendingParse(tab);
         var cts = new CancellationTokenSource();
@@ -468,7 +471,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private async void ScheduleAutoSave(WorkspaceTabViewModel tab)
+    private async Task ScheduleAutoSaveAsync(WorkspaceTabViewModel tab)
     {
         CancelAutoSave(tab);
         var cts = new CancellationTokenSource();

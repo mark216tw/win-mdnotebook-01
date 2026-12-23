@@ -18,7 +18,7 @@ public sealed partial class VaultIndexService
     private readonly ILogger<VaultIndexService> _logger;
     private readonly string? _customDbDirectory;
     private readonly SemaphoreSlim _indexLock = new(1, 1);
-    private readonly List<string> _excludedFolderPrefixes = [];
+    private string[] _excludedFolderPrefixes = [];
     private string? _currentDbPath;
     private string? _initializedDbPath;
 
@@ -36,31 +36,35 @@ public sealed partial class VaultIndexService
 
     public void SetExcludedFolders(IEnumerable<string>? folders)
     {
-        _excludedFolderPrefixes.Clear();
         if (folders is null)
         {
+            Volatile.Write(ref _excludedFolderPrefixes, []);
             return;
         }
 
+        var updated = new List<string>();
         foreach (var folder in folders)
         {
             var normalized = folder.Replace('\\', '/').Trim().Trim('/');
             if (!string.IsNullOrEmpty(normalized))
             {
-                _excludedFolderPrefixes.Add(normalized + "/");
+                updated.Add(normalized + "/");
             }
         }
+
+        Volatile.Write(ref _excludedFolderPrefixes, [.. updated]);
     }
 
     private bool IsExcludedPath(string relativePath)
     {
-        if (_excludedFolderPrefixes.Count == 0)
+        var prefixes = Volatile.Read(ref _excludedFolderPrefixes);
+        if (prefixes.Length == 0)
         {
             return false;
         }
 
         var normalized = relativePath.Replace('\\', '/').TrimStart('/');
-        foreach (var prefix in _excludedFolderPrefixes)
+        foreach (var prefix in prefixes)
         {
             if (normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
@@ -118,8 +122,9 @@ public sealed partial class VaultIndexService
                 db.Tags.RemoveRange(db.Tags.Where(t => deletedPaths.Contains(t.NoteRelativePath)));
             }
 
-            // Load full entities only for the notes that actually changed.
-            var changedPaths = new List<string>();
+            // Load full entities only for the notes that actually changed,
+            // caching write timestamps so we avoid redundant filesystem syscalls.
+            var changedNotes = new List<(string RelativePath, long WriteTicksUtc)>();
             foreach (var relPath in diskPaths)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -131,10 +136,11 @@ public sealed partial class VaultIndexService
                     continue;
                 }
 
-                changedPaths.Add(relPath);
+                changedNotes.Add((relPath, writeTicks));
             }
 
-            var changedEntities = changedPaths.Count == 0
+            var changedPaths = changedNotes.Select(n => n.RelativePath).ToList();
+            var changedEntities = changedNotes.Count == 0
                 ? new Dictionary<string, IndexedNoteEntity>(StringComparer.OrdinalIgnoreCase)
                 : (await db.Notes
                     .Where(n => changedPaths.Contains(n.RelativePath))
@@ -142,21 +148,21 @@ public sealed partial class VaultIndexService
                     .ConfigureAwait(false))
                     .ToDictionary(n => n.RelativePath, StringComparer.OrdinalIgnoreCase);
 
-            foreach (var relPath in changedPaths)
+            foreach (var (relPath, writeTicks) in changedNotes)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var fullPath = _vaultService.GetFullPath(relPath);
-                var writeTicks = File.GetLastWriteTimeUtc(fullPath).Ticks;
                 var content = await _vaultService.ReadNoteAsync(relPath, cancellationToken).ConfigureAwait(false);
                 changedEntities.TryGetValue(relPath, out var existing);
                 UpsertNoteInContext(db, relPath, content, writeTicks, existing);
             }
 
-            // Triggers keep NotesFts in sync with Notes, so no manual FTS writes
-            // are required here.
-            await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-
-            await EnsureFtsBackfilledAsync(db, cancellationToken).ConfigureAwait(false);
+            if (deletedPaths.Count > 0 || changedNotes.Count > 0)
+            {
+                // Triggers keep NotesFts in sync with Notes, so no manual FTS writes
+                // are required here.
+                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                await EnsureFtsBackfilledAsync(db, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -367,12 +373,18 @@ public sealed partial class VaultIndexService
             .FirstAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        if (schemaVersion != SchemaVersion)
+        if (schemaVersion == SchemaVersion)
         {
             await db.Database.ExecuteSqlRawAsync(
-                "DROP TABLE IF EXISTS NotesFts; DROP TABLE IF EXISTS Links; DROP TABLE IF EXISTS Tags; DROP TABLE IF EXISTS Notes;",
+                "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
                 cancellationToken).ConfigureAwait(false);
+            _initializedDbPath = _currentDbPath;
+            return;
         }
+
+        await db.Database.ExecuteSqlRawAsync(
+            "DROP TABLE IF EXISTS NotesFts; DROP TABLE IF EXISTS Links; DROP TABLE IF EXISTS Tags; DROP TABLE IF EXISTS Notes;",
+            cancellationToken).ConfigureAwait(false);
 
         await db.Database.EnsureCreatedAsync(cancellationToken).ConfigureAwait(false);
         await db.Database.ExecuteSqlRawAsync(
@@ -401,12 +413,9 @@ public sealed partial class VaultIndexService
             """,
             cancellationToken).ConfigureAwait(false);
 
-        if (schemaVersion != SchemaVersion)
-        {
-            await db.Database.ExecuteSqlRawAsync(
-                $"PRAGMA user_version={SchemaVersion};",
-                cancellationToken).ConfigureAwait(false);
-        }
+        await db.Database.ExecuteSqlRawAsync(
+            $"PRAGMA user_version={SchemaVersion};",
+            cancellationToken).ConfigureAwait(false);
 
         await EnsureFtsBackfilledAsync(db, cancellationToken).ConfigureAwait(false);
         _initializedDbPath = _currentDbPath;

@@ -54,6 +54,7 @@ public sealed class SettingsService
         catch (Exception ex)
         {
             _logger.LogError(ex, "讀取設定檔失敗：{Path}", _settingsFilePath);
+            TryBackupCorruptSettingsFile();
             Current = new AppSettings();
             IsLoaded = true;
             return Current;
@@ -64,9 +65,32 @@ public sealed class SettingsService
         }
     }
 
+    private void TryBackupCorruptSettingsFile()
+    {
+        try
+        {
+            if (!File.Exists(_settingsFilePath))
+            {
+                return;
+            }
+
+            var directory = Path.GetDirectoryName(_settingsFilePath) ?? string.Empty;
+            var stem = Path.GetFileNameWithoutExtension(_settingsFilePath);
+            var ext = Path.GetExtension(_settingsFilePath);
+            var backupPath = Path.Combine(directory, $"{stem}.corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}{ext}");
+            File.Copy(_settingsFilePath, backupPath, overwrite: true);
+            _logger.LogWarning("已備份損毀的設定檔至：{BackupPath}", backupPath);
+        }
+        catch (Exception backupEx)
+        {
+            _logger.LogWarning(backupEx, "備份損毀設定檔失敗：{Path}", _settingsFilePath);
+        }
+    }
+
     public async Task SaveAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        string? tempPath = null;
         try
         {
             var directory = Path.GetDirectoryName(_settingsFilePath);
@@ -76,7 +100,10 @@ public sealed class SettingsService
             }
 
             var json = JsonSerializer.Serialize(Current, SerializerOptions);
-            await File.WriteAllTextAsync(_settingsFilePath, json, cancellationToken).ConfigureAwait(false);
+            tempPath = $"{_settingsFilePath}.{Guid.NewGuid():N}.tmp";
+            await File.WriteAllTextAsync(tempPath, json, cancellationToken).ConfigureAwait(false);
+            File.Move(tempPath, _settingsFilePath, overwrite: true);
+            tempPath = null;
         }
         catch (Exception ex)
         {
@@ -84,6 +111,21 @@ public sealed class SettingsService
         }
         finally
         {
+            if (tempPath is not null)
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch (Exception cleanupEx)
+                {
+                    _logger.LogWarning(cleanupEx, "清理暫存設定檔失敗：{TempPath}", tempPath);
+                }
+            }
+
             _gate.Release();
         }
     }

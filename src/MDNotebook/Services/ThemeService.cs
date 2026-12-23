@@ -16,6 +16,8 @@ public sealed class ThemeService
     private FrameworkElement? _rootElement;
     private AppWindow? _appWindow;
     private ResourceDictionary? _activePaletteDictionary;
+    private ThemePaletteOption _loadedPalette = ThemePaletteOption.ClassicBlue;
+    private bool _hasAttachedOnce;
 
     public event EventHandler<ThemeColorTokens>? ThemeChanged;
 
@@ -40,15 +42,19 @@ public sealed class ThemeService
 
         _uiSettings.ColorValuesChanged -= OnSystemColorValuesChanged;
         _uiSettings.ColorValuesChanged += OnSystemColorValuesChanged;
-        ApplyTheme(_settingsService.Current.DisplayMode, _settingsService.Current.ThemePalette);
+        ApplyTheme(_settingsService.Current.DisplayMode, _settingsService.Current.ThemePalette, isInitialAttach: !_hasAttachedOnce);
+        _hasAttachedOnce = true;
     }
 
-    public void ApplyTheme(DisplayModeOption displayMode, ThemePaletteOption palette)
+    public void ApplyTheme(DisplayModeOption displayMode, ThemePaletteOption palette) =>
+        ApplyTheme(displayMode, palette, isInitialAttach: false);
+
+    private void ApplyTheme(DisplayModeOption displayMode, ThemePaletteOption palette, bool isInitialAttach)
     {
         _settingsService.Current.DisplayMode = displayMode;
         _settingsService.Current.ThemePalette = palette;
 
-        SwapPaletteDictionary(palette);
+        var paletteChanged = SwapPaletteDictionary(palette);
 
         var elementTheme = displayMode switch
         {
@@ -61,8 +67,12 @@ public sealed class ThemeService
 
         if (_rootElement is not null)
         {
-            // Force ThemeResource refresh even when palette changes under the same Light/Dark mode
-            _rootElement.RequestedTheme = elementTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
+            if (!isInitialAttach || paletteChanged)
+            {
+                // Force ThemeResource refresh when palette changes under the same Light/Dark mode
+                _rootElement.RequestedTheme = elementTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
+            }
+
             _rootElement.RequestedTheme = elementTheme;
         }
 
@@ -135,8 +145,13 @@ public sealed class ThemeService
         return Colors.Black;
     }
 
-    private void SwapPaletteDictionary(ThemePaletteOption palette)
+    private bool SwapPaletteDictionary(ThemePaletteOption palette)
     {
+        if (_loadedPalette == palette)
+        {
+            return false;
+        }
+
         var merged = Application.Current.Resources.MergedDictionaries;
         if (_activePaletteDictionary is not null)
         {
@@ -158,6 +173,8 @@ public sealed class ThemeService
         };
 
         merged.Add(_activePaletteDictionary);
+        _loadedPalette = palette;
+        return true;
     }
 
     private void OnSystemColorValuesChanged(UISettings sender, object args)

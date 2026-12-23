@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.Core.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -64,7 +65,8 @@ public sealed partial class GraphViewControl : UserControl
         _isInitializing = true;
         try
         {
-            await GraphWebView.EnsureCoreWebView2Async();
+            var environment = await WebViewEnvironmentProvider.GetSharedAsync();
+            await GraphWebView.EnsureCoreWebView2Async(environment);
             var core = GraphWebView.CoreWebView2;
             if (core is null)
             {
@@ -83,6 +85,8 @@ public sealed partial class GraphViewControl : UserControl
                 CoreWebView2HostResourceAccessKind.Allow);
 
             core.WebMessageReceived += OnWebMessageReceived;
+            core.NavigationStarting += OnNavigationStarting;
+            core.ProcessFailed += OnProcessFailed;
             GraphWebView.Source = new Uri("https://appassets.mdnotebook/graph.html");
         }
         catch (Exception ex)
@@ -90,6 +94,56 @@ public sealed partial class GraphViewControl : UserControl
             _isInitializing = false;
             _initTask = null;
             _logger?.LogError(ex, "初始化關聯圖譜 WebView2 失敗");
+        }
+    }
+
+    private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
+    {
+        if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
+            string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(uri.Host, "appassets.mdnotebook", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _logger?.LogWarning("已阻擋非預期的圖譜導航：{Uri}", args.Uri);
+        args.Cancel = true;
+    }
+
+    private void OnProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
+    {
+        _logger?.LogError("關聯圖譜 WebView2 行程異常：{Kind}（原因：{Reason}）", args.ProcessFailedKind, args.Reason);
+        _isReady = false;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+                {
+                    _isInitializing = false;
+                    _initTask = null;
+                }
+                else
+                {
+                    sender.Reload();
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "嘗試復原關聯圖譜 WebView2 失敗");
+            }
+        });
+    }
+
+    public void Cleanup()
+    {
+        Loaded -= OnLoaded;
+        var core = GraphWebView.CoreWebView2;
+        if (core is not null)
+        {
+            core.WebMessageReceived -= OnWebMessageReceived;
+            core.NavigationStarting -= OnNavigationStarting;
+            core.ProcessFailed -= OnProcessFailed;
         }
     }
 

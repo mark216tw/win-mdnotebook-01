@@ -7,14 +7,34 @@
   let edges = [];
   let centerId = null;
   let hoveredNode = null;
+  let cachedNeighbors = new Set();
   let draggedNode = null;
   let isPanning = false;
+  let pointerDownPos = { x: 0, y: 0 };
   let panStart = { x: 0, y: 0 };
   let offset = { x: 0, y: 0 };
   let scale = 1;
   let dragMoved = false;
   let rafId = null;
   let simulationAlpha = 0;
+
+  const DRAG_CLICK_THRESHOLD_SQ = 25; // 5px movement threshold
+
+  function updateHoveredNode(nextNode) {
+    if (nextNode === hoveredNode) {
+      return false;
+    }
+    hoveredNode = nextNode;
+    cachedNeighbors = new Set();
+    if (hoveredNode) {
+      cachedNeighbors.add(hoveredNode);
+      for (const e of edges) {
+        if (e.source === hoveredNode) cachedNeighbors.add(e.target);
+        if (e.target === hoveredNode) cachedNeighbors.add(e.source);
+      }
+    }
+    return true;
+  }
 
   function scheduleFrame(wakePhysics = false) {
     if (wakePhysics) {
@@ -111,6 +131,7 @@
 
     offset = { x: 0, y: 0 };
     scale = 1;
+    updateHoveredNode(null);
     emptyEl.style.display = nodes.length === 0 ? 'flex' : 'none';
     simulationAlpha = nodes.length > 0 ? 1.0 : 0;
     scheduleFrame(false);
@@ -228,15 +249,6 @@
     ctx.translate(w / 2 + offset.x, h / 2 + offset.y);
     ctx.scale(scale, scale);
 
-    const neighbors = new Set();
-    if (hoveredNode) {
-      neighbors.add(hoveredNode);
-      for (const e of edges) {
-        if (e.source === hoveredNode) neighbors.add(e.target);
-        if (e.target === hoveredNode) neighbors.add(e.source);
-      }
-    }
-
     // Draw edges
     for (const e of edges) {
       const highlighted = hoveredNode && (e.source === hoveredNode || e.target === hoveredNode);
@@ -251,7 +263,7 @@
 
     // Draw nodes and labels
     for (const n of nodes) {
-      const dimmed = hoveredNode && !neighbors.has(n);
+      const dimmed = hoveredNode && !cachedNeighbors.has(n);
       ctx.globalAlpha = dimmed ? 0.2 : 1;
 
       ctx.beginPath();
@@ -298,6 +310,7 @@
 
   canvas.addEventListener('mousedown', (e) => {
     dragMoved = false;
+    pointerDownPos = { x: e.offsetX, y: e.offsetY };
     const hit = findNodeAt(e.offsetX, e.offsetY);
     if (hit) {
       draggedNode = hit;
@@ -310,21 +323,28 @@
   });
 
   canvas.addEventListener('mousemove', (e) => {
+    const dx = e.offsetX - pointerDownPos.x;
+    const dy = e.offsetY - pointerDownPos.y;
+    const passedThreshold = dx * dx + dy * dy >= DRAG_CLICK_THRESHOLD_SQ;
+
     if (draggedNode) {
-      dragMoved = true;
-      const pt = screenToWorld(e.offsetX, e.offsetY);
-      draggedNode.x = pt.x;
-      draggedNode.y = pt.y;
-      scheduleFrame(true);
+      if (dragMoved || passedThreshold) {
+        dragMoved = true;
+        const pt = screenToWorld(e.offsetX, e.offsetY);
+        draggedNode.x = pt.x;
+        draggedNode.y = pt.y;
+        scheduleFrame(true);
+      }
     } else if (isPanning) {
-      dragMoved = true;
+      if (dragMoved || passedThreshold) {
+        dragMoved = true;
+      }
       offset.x = e.offsetX - panStart.x;
       offset.y = e.offsetY - panStart.y;
       scheduleFrame(false);
     } else {
       const nextHovered = findNodeAt(e.offsetX, e.offsetY);
-      if (nextHovered !== hoveredNode) {
-        hoveredNode = nextHovered;
+      if (updateHoveredNode(nextHovered)) {
         canvas.style.cursor = hoveredNode ? 'pointer' : 'grab';
         scheduleFrame(false);
       }
@@ -348,7 +368,16 @@
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    scale = Math.max(0.25, Math.min(3.5, scale * factor));
+    const nextScale = Math.max(0.25, Math.min(3.5, scale * factor));
+    if (nextScale === scale) {
+      return;
+    }
+
+    // Zoom anchored to the pointer position instead of the canvas center.
+    const worldBefore = screenToWorld(e.offsetX, e.offsetY);
+    scale = nextScale;
+    offset.x = e.offsetX - canvas.clientWidth / 2 - worldBefore.x * scale;
+    offset.y = e.offsetY - canvas.clientHeight / 2 - worldBefore.y * scale;
     scheduleFrame(false);
   }, { passive: false });
 
@@ -368,7 +397,7 @@
         );
         if (found) {
           centerId = found.id;
-          hoveredNode = found;
+          updateHoveredNode(found);
           scale = Math.max(scale, 0.85);
           offset.x = -found.x * scale;
           offset.y = -found.y * scale;

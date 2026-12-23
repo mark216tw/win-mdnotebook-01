@@ -377,11 +377,11 @@ public sealed partial class MainViewModel : ObservableObject
             UpdateStatusBar(tab);
         }
 
-        ScheduleBackgroundParse(tab, newContent);
+        _ = ScheduleBackgroundParseAsync(tab, newContent);
 
         if (_settingsService.Current.AutoSaveEnabled)
         {
-            ScheduleAutoSave(tab);
+            _ = ScheduleAutoSaveAsync(tab);
         }
     }
 

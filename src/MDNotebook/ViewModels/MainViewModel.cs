@@ -245,9 +245,15 @@ public sealed partial class MainViewModel : ObservableObject
             SecondaryTab = null;
             RefreshBookmarks();
 
+            var restored = await RestoreSessionAsync();
+            if (restored)
+            {
+                IsLoading = false;
+            }
+
             await RefreshVaultAsync();
 
-            if (!await RestoreSessionAsync())
+            if (!restored)
             {
                 // Open welcome note or first note automatically if available
                 var firstNote = AllNotes.FirstOrDefault(n => n.NoteName.Contains("歡迎", StringComparison.OrdinalIgnoreCase))
@@ -359,15 +365,30 @@ public sealed partial class MainViewModel : ObservableObject
     {
         await RefreshSummariesAsync();
         await RefreshTagsAsync();
-        await RefreshGlobalGraphAsync();
+
+        var hasGlobalGraphTab = Tabs.Any(t => t.Kind == TabKind.GlobalGraph);
+        if (hasGlobalGraphTab)
+        {
+            await RefreshGlobalGraphAsync();
+        }
+        else
+        {
+            _globalGraphDirty = true;
+        }
 
         if (ActiveTab is { Kind: TabKind.Note, RelativePath: not null })
         {
-            await RefreshActiveNoteInspectorsAsync(ActiveTab);
+            await RefreshActiveNoteInspectorsAsync(
+                ActiveTab,
+                includeUnlinkedMentions: IsRightPaneOpen && ActiveRightPanel == RightPanelKind.Backlinks,
+                includeLocalGraph: IsRightPaneOpen && ActiveRightPanel == RightPanelKind.LocalGraph);
         }
 
         NotifyAutocompleteIfChanged();
-        GraphDataUpdated?.Invoke(this, EventArgs.Empty);
+        if (hasGlobalGraphTab)
+        {
+            GraphDataUpdated?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private async Task RefreshSummariesAsync()

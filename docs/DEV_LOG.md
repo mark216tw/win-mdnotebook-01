@@ -4,6 +4,108 @@
 
 ---
 
+## 2026-12-23 - v1.6.13
+
+### 目標
+強化應用程式穩定性與資料安全、移除未使用相依套件、模組化前端編輯器格式指令、減少重複檔案系統呼叫，並改善關聯圖譜互動手感。
+
+### 變更
+- `src/MDNotebook.Core/Services/SettingsService.cs`：`SaveAsync` 改為原子寫入（先寫暫存檔再 `File.Move` 覆寫，失敗時清理暫存檔）；`LoadAsync` 讀取失敗時先備份損毀檔（`.corrupt.<timestamp>`）。
+- `src/MDNotebook/App.xaml.cs`：`OnLaunched` 補上最外層 `try/catch`；新增 `AppDomain.CurrentDomain.UnhandledException` 與 `TaskScheduler.UnobservedTaskException` 全域監聽並於關閉時退訂。
+- `src/MDNotebook/Views/Controls/MarkdownEditorView.xaml.cs`、`src/MDNotebook/Views/Controls/GraphViewControl.xaml.cs`：訂閱 `CoreWebView2.NavigationStarting`（限制僅允許 `https://appassets.mdnotebook/`）與 `CoreWebView2.ProcessFailed`（記錄並嘗試重載復原），新增 `Cleanup()` 退訂事件。
+- `src/MDNotebook/Views/MainWindow.xaml.cs`：關閉視窗時呼叫 `CleanupWebViews()` 清理編輯器與圖譜事件訂閱及 `AppWindow.Closing`。
+- `src/MDNotebook.Core/Services/VaultIndexService.cs`：`SetExcludedFolders` / `IsExcludedPath` 改用 `Volatile.Write` / `Volatile.Read` 原子交換不可變陣列確保執行緒安全；`InitializeAndIndexVaultAsync` 快取 `(RelativePath, WriteTicksUtc)` 避免重複呼叫 `File.GetLastWriteTimeUtc`。
+- `src/MDNotebook/ViewModels/MainViewModel.SearchAndGraph.cs`、`src/MDNotebook/ViewModels/MainViewModel.TabsAndLinks.cs`：`ScheduleBackgroundParse` 與 `ScheduleAutoSave` 由 `async void` 改為回傳 `Task` 的 `ScheduleBackgroundParseAsync` / `ScheduleAutoSaveAsync`。
+- `src/MDNotebook/MDNotebook.csproj`、`Directory.Packages.props`：移除未使用的 `Microsoft.Extensions.Hosting`，改為明確宣告 `Microsoft.Extensions.DependencyInjection`。
+- `web-editor/src/formatting.js`、`web-editor/src/editor.js`：將純格式指令（`wrapSelection`、`applyHeading`、`toggleLinePrefix`、`toggleOrderedList`、`insertBlockSnippet`、`insertMarkdownLink`、`insertCodeBlock`）抽離至 `formatting.js`，並重建前端資源。
+- `src/MDNotebook/Assets/Web/graph.js`：滾輪縮放改以游標位置為錨點、點擊節點新增 5px 拖曳門檻、並於 `hoveredNode` 變更時快取 `cachedNeighbors` 集合。
+- `Directory.Build.props`：版本遞增至 `1.6.13`。
+- `README.md`、`docs/ARCHITECTURE.md`、`CHANGELOG.md`、`RELEASE_NOTES.md`：同步更新至 `1.6.13`，補齊 `1.6.10`–`1.6.13` 紀錄與本版發行說明。
+
+### 問題與解法
+- 移除 `Microsoft.Extensions.Hosting` 後直接明確引用 `Microsoft.Extensions.DependencyInjection`，避免依賴間接傳遞套件。
+
+### 驗證
+- `npm run build --prefix web-editor` 與 `npm test --prefix web-editor`：成功（6 / 6 通過）。
+- `dotnet build MDNotebook.sln -c Debug`：成功（0 警告、0 錯誤）。
+- `dotnet test tests\MDNotebook.Tests\MDNotebook.Tests.csproj -c Debug --no-build`：32 / 32 通過。
+
+---
+
+## 2026-12-23 - v1.6.12
+
+### 目標
+改善啟動時編輯器區域因 WebView2 尚未就緒而呈現空白白畫面的問題。
+
+### 變更
+- `src/MDNotebook/Views/Controls/MarkdownEditorView.xaml`：在 `EditorWebView` 上方新增 `EditorLoadingOverlay`（`ProgressRing` + 「正在載入編輯器…」），背景跟隨 `AppSurfaceBackgroundBrush`。
+- `src/MDNotebook/Views/Controls/MarkdownEditorView.xaml.cs`：於 `editorReady` 完成主題與待載入文件套用後（或初始化失敗/回傳 `null` 時）隱藏 `EditorLoadingOverlay`。
+- `Directory.Build.props`：版本遞增至 `1.6.12`。
+
+### 問題與解法
+- `v1.6.10` 為了加速首屏顯示，在 `RestoreSessionAsync()` 完成後便立刻隱藏 `LoadingOverlay`；但此時 `EditorWebView` 仍在初始化並載入 `editor.bundle.js`，透明的 WebView2 底層露出空的淺色背景，看起來像「白白一片」→ 在編輯器控制項內加上載入中遮罩直到 `editorReady`。
+
+### 驗證
+- `dotnet build MDNotebook.sln -c Debug --no-restore`：成功（0 警告、0 錯誤）。
+- `dotnet test tests\MDNotebook.Tests\MDNotebook.Tests.csproj -c Debug --no-build`：32 / 32 通過。
+
+---
+
+## 2026-12-23 - v1.6.11
+
+### 目標
+修正 `v1.6.10` 點擊「設定」頁籤時發生 `NullReferenceException` 閃退的問題。
+
+### 變更
+- `src/MDNotebook/Views/MainWindow.xaml`：移除 `SettingsView`、`TemplatesView` 的 `x:Load="False"` 宣告，並為頁籤內容區命名 `TabContentGrid`。
+- `src/MDNotebook/Views/MainWindow.xaml.cs`：改用 `_settingsView` / `_templatesView` 欄位，於首次開啟「設定」或「範本管理」頁籤時直接 `new` 建立並加入 `TabContentGrid.Children`，保留延遲載入的啟動速度優勢且避免 `FindName` 回傳 `null`。
+- `Directory.Build.props`：版本遞增至 `1.6.11`。
+
+### 問題與解法
+- 應用程式日誌顯示 `NullReferenceException at MainWindow.SyncActiveTabVisuals() line 468`：在 WinUI 3 中透過 `RootGrid.FindName("SettingsView")` 未能取得 `x:Load="False"` 的延遲載入元素 → 改由程式碼動態延遲建立 `SettingsPage` 與 `TemplatesPage`。
+
+### 驗證
+- `dotnet build MDNotebook.sln -c Debug --no-restore`：成功（0 警告、0 錯誤）。
+- `dotnet test tests\MDNotebook.Tests\MDNotebook.Tests.csproj -c Debug --no-build`：32 / 32 通過。
+
+---
+
+## 2026-12-23 - v1.6.10
+
+### 目標
+提高應用程式啟動速度與首屏筆記顯示速度，減少冷啟動時的非必要初始化、資料庫檢查與視覺樹重繪。
+
+### 變更
+- `src/MDNotebook/App.xaml.cs`：
+  - 先執行 `SingleInstanceService.TryAcquirePrimaryInstance()` 再建立 DI 容器，避免第二個實例啟動時浪費資源。
+  - 以輕量 `ServiceCollection` / `BuildServiceProvider()` 取代 `Host.CreateDefaultBuilder()`，略過未使用的組態與宿主生命週期載入。
+- `src/MDNotebook/Helpers/FileLoggerProvider.cs`：將 `Directory.CreateDirectory` 延後至實際寫入日誌時執行。
+- `src/MDNotebook/Services/ThemeService.cs`：記錄目前已載入的配色字典（初始為 `App.xaml` 已載入的 `ClassicBlueTheme.xaml`）；初次掛載且配色未變更時，跳過重複載入 XAML 資源字典與雙次 `RequestedTheme` 切換。
+- `src/MDNotebook/Views/MainWindow.xaml`、`src/MDNotebook/Views/MainWindow.xaml.cs`：
+  - 為預設隱藏的 `SettingsView` 與 `TemplatesView` 加上 `x:Load="False"`，改於開啟對應頁籤時才透過 `RootGrid.FindName` 延遲建立並綁定事件。
+  - 移除 `OnRootLoaded` 階段非必要的 `SettingsView.Bind(_viewModel)` 與 `RefreshFolderFilterOptions()`。
+- `src/MDNotebook/ViewModels/MainViewModel.cs`、`src/MDNotebook/ViewModels/MainViewModel.SearchAndGraph.cs`：
+  - `OpenVaultAsync` 改為先還原上次工作階段（`RestoreSessionAsync`）並立即關閉全螢幕 `LoadingOverlay`，讓使用中筆記優先顯示，再於背景執行 `RefreshVaultAsync`。
+  - 啟動或重新整理時，若未開啟全域圖譜頁籤，將 `_globalGraphDirty` 設為 `true` 並略過全域圖譜重建。
+  - `OnActiveTabChanged` 與 `RefreshIndexDerivedDataAsync` 僅在對應右側面板實際開啟時才計算未連結提及與局部圖譜。
+- `src/MDNotebook.Core/Services/VaultIndexService.cs`：
+  - 當 SQLite `user_version` 與 `SchemaVersion` 相符時，跳過 `EnsureCreatedAsync`、FTS/Trigger DDL 腳本與啟動時的雙次 `COUNT(*)` 檢查。
+  - 當無檔案新增、刪除或異動時，略過 `SaveChangesAsync` 與 `EnsureFtsBackfilledAsync`。
+- `src/MDNotebook/Helpers/WebViewEnvironmentProvider.cs`、`src/MDNotebook/Views/Controls/MarkdownEditorView.xaml.cs`、`src/MDNotebook/Views/Controls/GraphViewControl.xaml.cs`：新增共用的 `CoreWebView2Environment` 提供者，供所有編輯器與圖譜 WebView2 實例共用。
+- `Directory.Build.props`：版本遞增至 `1.6.10`。
+
+### 問題與解法
+- `Window` 沒有 `FindName` 方法，初次建置報 `CS0103` → 改用 `RootGrid.FindName(...)` 延遲載入 `SettingsView` 與 `TemplatesView`。
+
+### 驗證
+- `dotnet build MDNotebook.sln -c Debug --no-restore`：成功（0 警告、0 錯誤）。
+- `dotnet test tests\MDNotebook.Tests\MDNotebook.Tests.csproj -c Debug --no-build`：32 / 32 通過。
+
+### 待辦
+- 尚未於實機量測冷啟動毫秒數差異。
+
+---
+
 ## 2026-12-23 - v1.6.9
 
 ### 目標
