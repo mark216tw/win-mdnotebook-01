@@ -416,8 +416,13 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task RenameItemAsync(string oldRelativePath, string newName)
     {
         await FlushPendingEditsAsync();
+        // A pending autosave would write the old links back over the rewritten file.
+        var unsaved = Tabs.Where(t => t.Kind == TabKind.Note && t.IsDirty).ToList();
+        unsaved.ForEach(CancelAutoSave);
+
+        var isFile = File.Exists(_vaultService.GetFullPath(oldRelativePath));
         List<string>? referencingPaths = null;
-        if (File.Exists(_vaultService.GetFullPath(oldRelativePath)))
+        if (isFile)
         {
             referencingPaths = await _indexService.GetNotesReferencingNameAsync(
                 Path.GetFileNameWithoutExtension(oldRelativePath));
@@ -436,23 +441,16 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 tab.RelativePath = newRelativePath + tab.RelativePath[oldRelativePath.Length..];
             }
-            else
+            else if (!tab.IsDirty)
             {
-                // Reload content if WikiLinks were rewritten by rename
-                var freshContent = await _vaultService.ReadNoteAsync(tab.RelativePath);
-                if (!tab.IsDirty && !string.Equals(tab.Content, freshContent, StringComparison.Ordinal))
-                {
-                    tab.Content = freshContent;
-                    if (tab == ActiveTab)
-                    {
-                        ActiveNoteContentLoaded?.Invoke(this, tab);
-                    }
-
-                    if (tab == SecondaryTab)
-                    {
-                        SecondaryNoteContentLoaded?.Invoke(this, tab);
-                    }
-                }
+                ReplaceTabContent(tab, await _vaultService.ReadNoteAsync(tab.RelativePath));
+            }
+            else if (isFile)
+            {
+                ReplaceTabContent(tab, _parserService.RewriteWikiLinks(
+                    tab.Content,
+                    Path.GetFileNameWithoutExtension(oldRelativePath),
+                    Path.GetFileNameWithoutExtension(newRelativePath)));
             }
 
             tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath!);
@@ -461,6 +459,14 @@ public sealed partial class MainViewModel : ObservableObject
         _settingsService.UpdateBookmarkPaths(CurrentVaultPath, oldRelativePath, newRelativePath);
         await _settingsService.SaveAsync();
         RefreshBookmarks();
+
+        if (_settingsService.Current.AutoSaveEnabled)
+        {
+            foreach (var tab in unsaved.Where(t => t.IsDirty))
+            {
+                _ = ScheduleAutoSaveAsync(tab);
+            }
+        }
 
         await RefreshVaultAsync();
     }
@@ -575,6 +581,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var targetName = active.Title;
+        await SaveDirtyTabsAsync();
         var sourceContent = await _vaultService.ReadNoteAsync(mention.SourceRelativePath);
         var lines = sourceContent.Replace("\r\n", "\n").Split('\n');
         var idx = mention.LineNumber - 1;
@@ -593,7 +600,7 @@ public sealed partial class MainViewModel : ObservableObject
                     string.Equals(t.RelativePath, mention.SourceRelativePath, StringComparison.OrdinalIgnoreCase));
                 if (openTab is not null)
                 {
-                    openTab.Content = updated;
+                    ReplaceTabContent(openTab, updated);
                     openTab.IsDirty = false;
                     openTab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(mention.SourceRelativePath);
                 }

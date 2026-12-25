@@ -317,17 +317,18 @@ public sealed partial class VaultIndexService
         foreach (var note in notes)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var matches = regex.Matches(note.Content);
+            var content = await _vaultService.ReadNoteAsync(note.RelativePath, cancellationToken).ConfigureAwait(false);
+            var matches = regex.Matches(content);
             if (matches.Count == 0)
             {
                 continue;
             }
 
             var updated = useRegex
-                ? regex.Replace(note.Content, replacement)
-                : regex.Replace(note.Content, _ => replacement);
+                ? regex.Replace(content, replacement)
+                : regex.Replace(content, _ => replacement);
 
-            if (!string.Equals(note.Content, updated, StringComparison.Ordinal))
+            if (!string.Equals(content, updated, StringComparison.Ordinal))
             {
                 await _vaultService.SaveNoteAsync(note.RelativePath, updated, cancellationToken).ConfigureAwait(false);
                 modifiedFiles.Add((note.RelativePath, updated));

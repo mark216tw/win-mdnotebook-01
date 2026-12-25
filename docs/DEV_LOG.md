@@ -4,6 +4,32 @@
 
 ---
 
+## 2026-12-26 - v1.6.15
+
+### 目標
+消除改寫內容被編輯器蓋回的情境、強化外來筆記安全性、改為增量索引，並將打包產物移出版控。
+
+### 變更
+- `MainViewModel*.cs`：新增 `TabContentReplaced`，改寫後同步編輯器；`VaultIndexService.Search.cs` 批次取代讀取磁碟內容。
+- `web-editor`：新增相依套件 `dompurify`（取代手寫黑名單）；`editor.html`、`graph.html` 加 CSP；`VaultService` 限定附件副檔名。
+- `VaultService.cs`、`VaultChangeSet.cs`、`VaultIndexService.ApplyChangesAsync`：watcher 回報變動路徑，只索引受影響項目；監看緩衝區溢位或資料夾移入時完整重掃。
+- `MDNotebook.csproj`、`.gitignore`：前端產物改由建置產生。
+
+### 問題與解法
+- 首次索引過慢：每篇新筆記都查詢舊連結與標籤 → 只對既有筆記查詢。
+- 即時預覽的表格需兩欄以上且分隔列至少三個 `-`（既有限制，未修改）。
+
+### 驗證
+- 5,000 篇測試知識庫（Debug）：首次索引 71 → 19 秒；改一篇的索引更新約 0.3–0.9 秒 → 12–73 毫秒。
+- 實機：閱讀與即時預覽渲染、圖譜、惡意 HTML、貼圖、外部新增／刪除／移入資料夾。
+- 乾淨副本首次 `dotnet build` 可產生並複製前端檔案。
+
+### 待辦／已知限制
+- 重新命名、批次取代、連結提及的畫面操作未實機驗證。
+- 版本歷史仍保留舊的打包產物。
+
+---
+
 ## 2026-12-26 - v1.6.14
 
 ### 目標

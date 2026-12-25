@@ -32,6 +32,9 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _suppressHistory;
     private int _refreshRunning;
     private int _refreshPending;
+    private readonly HashSet<string> _changedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private bool _fullRefreshRequested;
+    private bool _treeChanged;
     private bool _globalGraphDirty;
     private int _searchVersion;
     private int _globalGraphVersion;
@@ -150,6 +153,8 @@ public sealed partial class MainViewModel : ObservableObject
     public event EventHandler<WorkspaceTabViewModel>? ActiveNoteContentLoaded;
     public event EventHandler<WorkspaceTabViewModel>? SecondaryNoteContentLoaded;
     public event EventHandler<string>? NoteTabClosed;
+    /// <summary>A tab's text was changed by the app; open editors must pick it up.</summary>
+    public event EventHandler<WorkspaceTabViewModel>? TabContentReplaced;
     public event EventHandler<int>? ScrollToLineRequested;
     public event EventHandler? GraphDataUpdated;
     public event EventHandler? AutocompleteDataUpdated;
@@ -215,17 +220,42 @@ public sealed partial class MainViewModel : ObservableObject
 
     public Task FlushPendingEditsAsync() => FlushEditorsAsync?.Invoke() ?? Task.CompletedTask;
 
+    private async Task SaveDirtyTabsAsync()
+    {
+        await FlushPendingEditsAsync();
+        foreach (var tab in Tabs.Where(t => t.Kind == TabKind.Note && t.IsDirty).ToList())
+        {
+            await SaveTabAsync(tab);
+        }
+    }
+
+    private void ReplaceTabContent(WorkspaceTabViewModel tab, string content)
+    {
+        if (string.Equals(tab.Content, content, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        tab.Content = content;
+        var meta = _parserService.Parse(content, tab.Title);
+        tab.WordCount = meta.WordCount;
+        tab.LineCount = meta.LineCount;
+        if (tab == ActiveTab)
+        {
+            UpdateOutlineFromParsed(meta);
+            UpdateStatusBar(tab);
+        }
+
+        TabContentReplaced?.Invoke(this, tab);
+    }
+
     public async Task OpenVaultAsync(string vaultPath)
     {
         // Tabs of the current vault are discarded below, so persist them while
         // their paths still resolve against it. Abort the switch if that fails.
         try
         {
-            await FlushPendingEditsAsync();
-            foreach (var tab in Tabs.Where(t => t.Kind == TabKind.Note && t.IsDirty).ToList())
-            {
-                await SaveTabAsync(tab);
-            }
+            await SaveDirtyTabsAsync();
         }
         catch (Exception ex)
         {
@@ -253,6 +283,8 @@ public sealed partial class MainViewModel : ObservableObject
             RefreshRecentVaults();
 
             CancelAllPendingTimers();
+            _changedPaths.Clear();
+            _treeChanged = false;
             FileTree.Clear();
             Tabs.Clear();
             _navigationBack.Clear();
@@ -311,7 +343,22 @@ public sealed partial class MainViewModel : ObservableObject
         await OpenVaultAsync(defaultPath);
     }
 
-    public async Task RefreshVaultAsync()
+    public Task RefreshVaultAsync()
+    {
+        _fullRefreshRequested = true;
+        return RunRefreshAsync();
+    }
+
+    /// <summary>Handles watcher events, touching only what changed where possible.</summary>
+    public Task ApplyVaultChangesAsync(VaultChangeSet changes)
+    {
+        _fullRefreshRequested |= changes.RequiresFullScan;
+        _treeChanged |= changes.TreeChanged;
+        _changedPaths.UnionWith(changes.Paths);
+        return RunRefreshAsync();
+    }
+
+    private async Task RunRefreshAsync()
     {
         if (!HasOpenVault)
         {
@@ -333,7 +380,20 @@ public sealed partial class MainViewModel : ObservableObject
             while (!cancellationToken.IsCancellationRequested)
             {
                 Interlocked.Exchange(ref _refreshPending, 0);
-                await RefreshVaultCoreAsync(cancellationToken);
+                var full = _fullRefreshRequested;
+                var treeChanged = _treeChanged;
+                var paths = _changedPaths.ToList();
+                _fullRefreshRequested = false;
+                _treeChanged = false;
+                _changedPaths.Clear();
+                if (full)
+                {
+                    await RefreshVaultCoreAsync(cancellationToken);
+                }
+                else
+                {
+                    await RefreshChangedAsync(paths, treeChanged, cancellationToken);
+                }
                 if (Volatile.Read(ref _refreshPending) == 0)
                 {
                     break;
@@ -349,8 +409,49 @@ public sealed partial class MainViewModel : ObservableObject
             // replaced the token) must not be lost.
             if (HasOpenVault && Volatile.Read(ref _refreshPending) == 1)
             {
-                _ = RefreshVaultAsync();
+                _ = RunRefreshAsync();
             }
+        }
+    }
+
+    private async Task RefreshFileTreeAsync()
+    {
+        var tree = await Task.Run(() => _vaultService.GetFileTree(_settingsService.Current.FileSortOrder));
+        SyncFileTreeNodes(FileTree, tree);
+        ApplyFileFilter();
+    }
+
+    private async Task RefreshChangedAsync(IReadOnlyList<string> paths, bool treeChanged, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Editing a note only reorders the tree when it is sorted by time.
+            if (treeChanged || _settingsService.Current.FileSortOrder is FileSortOrder.ModifiedAsc or FileSortOrder.ModifiedDesc)
+            {
+                await RefreshFileTreeAsync();
+            }
+
+            var indexChanged = await _indexService.ApplyChangesAsync(paths, cancellationToken);
+            if (indexChanged is null)
+            {
+                await RefreshVaultCoreAsync(cancellationToken);
+                return;
+            }
+
+            await DetectExternalChangesAsync(cancellationToken);
+            if (indexChanged.Value)
+            {
+                await RefreshIndexDerivedDataAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Vault switched while indexing; ignore the abandoned refresh.
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "套用檔案變更失敗");
+            ErrorMessage = $"重新整理知識庫失敗：{ex.Message}";
         }
     }
 
@@ -360,10 +461,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var tree = await Task.Run(() => _vaultService.GetFileTree(_settingsService.Current.FileSortOrder));
-            SyncFileTreeNodes(FileTree, tree);
-
-            ApplyFileFilter();
+            await RefreshFileTreeAsync();
 
             _indexService.SetExcludedFolders(
                 _settingsService.Current.ExcludeTemplatesFromIndex && !string.IsNullOrWhiteSpace(_settingsService.Current.TemplatesFolder)
@@ -418,6 +516,14 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task RefreshSummariesAsync()
     {
         var summaries = await _indexService.GetAllNoteSummariesAsync();
+        if (summaries.Count == AllNotes.Count && summaries.Zip(AllNotes).All(p =>
+                p.First.RelativePath == p.Second.RelativePath &&
+                p.First.Title == p.Second.Title &&
+                p.First.Aliases.SequenceEqual(p.Second.Aliases)))
+        {
+            return;
+        }
+
         AllNotes.Clear();
         foreach (var note in summaries)
         {

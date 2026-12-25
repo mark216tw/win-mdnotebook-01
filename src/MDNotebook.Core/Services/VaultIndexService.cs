@@ -191,6 +191,87 @@ public sealed partial class VaultIndexService
         }
     }
 
+    /// <summary>
+    /// Re-indexes only the given paths; a path that no longer exists also removes
+    /// everything below it. Returns whether the index changed, or <c>null</c> when
+    /// it is not ready and the caller has to do a full pass instead.
+    /// </summary>
+    public Task<bool?> ApplyChangesAsync(IReadOnlyCollection<string> relativePaths, CancellationToken cancellationToken = default) =>
+        Task.Run(() => ApplyChangesCoreAsync(relativePaths, cancellationToken), cancellationToken);
+
+    private async Task<bool?> ApplyChangesCoreAsync(IReadOnlyCollection<string> relativePaths, CancellationToken cancellationToken)
+    {
+        await _indexLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!IsIndexReady)
+            {
+                return null;
+            }
+
+            await using var db = new VaultIndexDbContext(_currentDbPath);
+            var changed = false;
+            foreach (var path in relativePaths)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var fullPath = _vaultService.GetFullPath(path);
+                if (File.Exists(fullPath) && path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && !IsExcludedPath(path))
+                {
+                    var writeTicks = File.GetLastWriteTimeUtc(fullPath).Ticks;
+                    var existing = await db.Notes
+                        .FirstOrDefaultAsync(n => n.RelativePath == path, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (existing?.LastWriteTicksUtc == writeTicks)
+                    {
+                        continue;
+                    }
+
+                    var content = await _vaultService.ReadNoteAsync(path, cancellationToken).ConfigureAwait(false);
+                    UpsertNoteInContext(db, path, content, writeTicks, existing);
+                    changed = true;
+                }
+                else if (!Directory.Exists(fullPath))
+                {
+                    var below = EscapeLikePattern(path) + "/%";
+                    var notes = await db.Notes
+                        .Where(n => n.RelativePath == path || EF.Functions.Like(n.RelativePath, below, "\\"))
+                        .ToListAsync(cancellationToken)
+                        .ConfigureAwait(false);
+                    var removed = notes.Select(n => n.RelativePath).ToList();
+                    if (removed.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    db.Notes.RemoveRange(notes);
+                    db.Links.RemoveRange(db.Links.Where(l => removed.Contains(l.SourceRelativePath)));
+                    db.Tags.RemoveRange(db.Tags.Where(t => removed.Contains(t.NoteRelativePath)));
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return changed;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "增量索引失敗，改為完整索引");
+            return null;
+        }
+        finally
+        {
+            _indexLock.Release();
+        }
+    }
+
     public Task IndexSingleNoteAsync(string relativePath, string content, CancellationToken cancellationToken = default) =>
         Task.Run(() => IndexSingleNoteCoreAsync(relativePath, content, cancellationToken), cancellationToken);
 
@@ -488,6 +569,13 @@ public sealed partial class VaultIndexService
             };
             db.Notes.Add(existing);
         }
+        else
+        {
+            // Only a known note can have old rows; looking them up for every new
+            // note made the first index of a large vault quadratic.
+            db.Links.RemoveRange(db.Links.Where(l => l.SourceRelativePath == relativePath));
+            db.Tags.RemoveRange(db.Tags.Where(t => t.NoteRelativePath == relativePath));
+        }
 
         existing.NoteName = noteName;
         existing.Title = parsed.Title;
@@ -496,12 +584,6 @@ public sealed partial class VaultIndexService
         existing.LastWriteTicksUtc = writeTicks;
         existing.WordCount = parsed.WordCount;
         existing.LineCount = parsed.LineCount;
-
-        var oldLinks = db.Links.Where(l => l.SourceRelativePath == relativePath);
-        db.Links.RemoveRange(oldLinks);
-
-        var oldTags = db.Tags.Where(t => t.NoteRelativePath == relativePath);
-        db.Tags.RemoveRange(oldTags);
 
         foreach (var link in parsed.OutgoingLinks)
         {

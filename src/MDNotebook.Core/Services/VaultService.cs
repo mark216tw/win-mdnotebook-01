@@ -18,9 +18,26 @@ public sealed class VaultService : IDisposable
         "node_modules",
     };
 
+    // Keys are MIME subtypes or extensions; values are the extension written to disk.
+    private static readonly Dictionary<string, string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["png"] = ".png",
+        ["jpg"] = ".jpg",
+        ["jpeg"] = ".jpg",
+        ["gif"] = ".gif",
+        ["webp"] = ".webp",
+        ["bmp"] = ".bmp",
+        ["avif"] = ".avif",
+        ["svg"] = ".svg",
+        ["svg+xml"] = ".svg",
+    };
+
     private readonly MarkdownParserService _parser;
     private readonly ILogger<VaultService> _logger;
     private readonly Lock _watcherLock = new();
+    // Full path -> whether it was created, deleted or renamed. Guarded by _watcherLock.
+    private readonly Dictionary<string, bool> _pendingChanges = new(StringComparer.OrdinalIgnoreCase);
+    private bool _pendingFullScan;
     private readonly ConcurrentDictionary<string, long> _suppressedWrites = new(StringComparer.OrdinalIgnoreCase);
     private FileSystemWatcher? _watcher;
     private Timer? _debounceTimer;
@@ -28,7 +45,7 @@ public sealed class VaultService : IDisposable
 
     public string? CurrentVaultPath => _vaultRoot;
 
-    public event EventHandler? VaultFilesChanged;
+    public event EventHandler<VaultChangeSet>? VaultFilesChanged;
 
     public VaultService(MarkdownParserService parser, ILogger<VaultService> logger)
     {
@@ -495,7 +512,12 @@ public sealed class VaultService : IDisposable
         var folderFull = GetFullPath(folderName);
         Directory.CreateDirectory(folderFull);
 
-        var ext = extension.StartsWith('.') ? extension : "." + extension;
+        // The extension comes from the web view, so only known image types are written.
+        if (!ImageExtensions.TryGetValue(extension.TrimStart('.'), out var ext))
+        {
+            throw new InvalidOperationException($"不支援的圖片格式：{extension}");
+        }
+
         var fileName = $"pasted-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}{ext}";
         var fullPath = Path.Combine(folderFull, fileName);
 
@@ -717,13 +739,15 @@ public sealed class VaultService : IDisposable
         {
             IncludeSubdirectories = true,
             NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
-            EnableRaisingEvents = true,
+            InternalBufferSize = 64 * 1024,
         };
 
+        _watcher.Error += OnWatcherError;
         _watcher.Created += OnFileSystemEvent;
         _watcher.Deleted += OnFileSystemEvent;
         _watcher.Renamed += OnFileSystemEvent;
         _watcher.Changed += OnFileSystemEvent;
+        _watcher.EnableRaisingEvents = true;
     }
 
     private void MarkInternalWrite(string fullPath)
@@ -745,27 +769,109 @@ public sealed class VaultService : IDisposable
 
     private void OnFileSystemEvent(object sender, FileSystemEventArgs e)
     {
-        if (e.FullPath.Contains("\\.", StringComparison.Ordinal) || e.FullPath.Contains("/.", StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        // A file that no longer exists is a real change even right after a save.
-        if (_suppressedWrites.TryGetValue(Path.GetFullPath(e.FullPath), out var expiresAt) &&
-            Environment.TickCount64 <= expiresAt &&
-            File.Exists(e.FullPath))
-        {
-            return;
-        }
-
         lock (_watcherLock)
         {
-            _debounceTimer?.Dispose();
-            _debounceTimer = new Timer(
-                _ => VaultFilesChanged?.Invoke(this, EventArgs.Empty),
-                null,
-                dueTime: 350,
-                period: Timeout.Infinite);
+            if (!ReferenceEquals(sender, _watcher))
+            {
+                return;
+            }
+
+            var recorded = e is RenamedEventArgs renamed && RecordChange(renamed.OldFullPath, e.ChangeType);
+            if (RecordChange(e.FullPath, e.ChangeType) || recorded)
+            {
+                RestartDebounceTimer();
+            }
+        }
+    }
+
+    private void OnWatcherError(object sender, ErrorEventArgs e)
+    {
+        // Typically a buffer overflow: events were lost, so only a rescan is safe.
+        _logger.LogWarning(e.GetException(), "檔案監看遺漏事件，改為完整重新整理");
+        lock (_watcherLock)
+        {
+            if (ReferenceEquals(sender, _watcher))
+            {
+                _pendingFullScan = true;
+                RestartDebounceTimer();
+            }
+        }
+    }
+
+    private bool RecordChange(string fullPath, WatcherChangeTypes changeType)
+    {
+        var segments = Path.GetRelativePath(_vaultRoot!, fullPath)
+            .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Any(s => s.StartsWith('.') || IgnoredFolders.Contains(s)))
+        {
+            return false;
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            // A folder "changes" whenever its files do. A new or renamed folder
+            // may carry files that raise no events of their own.
+            if (changeType is WatcherChangeTypes.Changed or WatcherChangeTypes.Deleted)
+            {
+                return false;
+            }
+
+            _pendingFullScan = true;
+            return true;
+        }
+
+        // Temporary files of editors and of File.Replace.
+        if (fullPath.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var structural = changeType != WatcherChangeTypes.Changed;
+
+        // Other files matter only once gone, because that may have been a folder.
+        if (!fullPath.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && (!structural || File.Exists(fullPath)))
+        {
+            return false;
+        }
+
+        _pendingChanges[fullPath] = structural || _pendingChanges.GetValueOrDefault(fullPath);
+        return true;
+    }
+
+    private void RestartDebounceTimer()
+    {
+        _debounceTimer?.Dispose();
+        _debounceTimer = new Timer(_ => PublishChanges(), null, dueTime: 350, period: Timeout.Infinite);
+    }
+
+    private void PublishChanges()
+    {
+        VaultChangeSet changes;
+        lock (_watcherLock)
+        {
+            if (_vaultRoot is null)
+            {
+                return;
+            }
+
+            // Drop the echo of our own saves. Checked here rather than per event
+            // because replacing a file briefly removes it. A file that is gone is a
+            // real change even right after a save.
+            var now = Environment.TickCount64;
+            var external = _pendingChanges
+                .Where(c => !(_suppressedWrites.TryGetValue(c.Key, out var expiresAt) && now <= expiresAt && File.Exists(c.Key)))
+                .ToList();
+            changes = new VaultChangeSet(
+                external.Select(c => GetRelativePath(c.Key)).ToList(),
+                external.Any(c => c.Value),
+                _pendingFullScan);
+            _pendingChanges.Clear();
+            _pendingFullScan = false;
+        }
+
+        if (changes.Paths.Count > 0 || changes.RequiresFullScan)
+        {
+            VaultFilesChanged?.Invoke(this, changes);
         }
     }
 
@@ -775,6 +881,8 @@ public sealed class VaultService : IDisposable
         {
             _debounceTimer?.Dispose();
             _debounceTimer = null;
+            _pendingChanges.Clear();
+            _pendingFullScan = false;
             if (_watcher is not null)
             {
                 _watcher.EnableRaisingEvents = false;

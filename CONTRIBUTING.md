@@ -5,7 +5,7 @@
 ## 開始之前
 
 1. 請先閱讀 [README.md](README.md) 與 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
-2. 確認環境具備 .NET 10 SDK、Windows 11 x64 與（選用）Node.js 20+。
+2. 確認環境具備 .NET 10 SDK、Windows 11 x64 與 Node.js 20+。
 3. 若變更前端編輯器，請先執行 `npm install --prefix web-editor`。
 
 ## 開發流程

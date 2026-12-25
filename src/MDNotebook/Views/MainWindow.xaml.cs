@@ -157,6 +157,11 @@ public sealed partial class MainWindow : Window
             EditorView.CloseDocument(docId);
             SecondaryEditorView.CloseDocument(docId);
         };
+        _viewModel.TabContentReplaced += (_, tab) =>
+        {
+            EditorView.SyncContent(tab.Id, tab.Content);
+            SecondaryEditorView.SyncContent(tab.Id, tab.Content);
+        };
         _viewModel.FlushEditorsAsync = () => Task.WhenAll(EditorView.FlushAsync(), SecondaryEditorView.FlushAsync());
         _viewModel.ScrollToLineRequested += (_, line) => EditorView.ScrollToLine(line);
         _viewModel.GraphDataUpdated += (_, _) => SyncGraphs();
@@ -167,9 +172,9 @@ public sealed partial class MainWindow : Window
             SecondaryEditorView.UpdateAutocomplete(_viewModel.AllNotes, tags);
         };
 
-        _viewModel.VaultService.VaultFilesChanged += (_, _) =>
+        _viewModel.VaultService.VaultFilesChanged += (_, changes) =>
         {
-            DispatcherQueue.TryEnqueue(async () => await _viewModel.RefreshVaultAsync());
+            DispatcherQueue.TryEnqueue(async () => await _viewModel.ApplyVaultChangesAsync(changes));
         };
 
         _themeService.ThemeChanged += (_, _) => SyncThemeToWebViews();

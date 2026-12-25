@@ -263,6 +263,7 @@ public sealed partial class MainViewModel : ObservableObject
             return (0, 0);
         }
 
+        await SaveDirtyTabsAsync();
         return await _indexService.CountOccurrencesAsync(
             SearchQuery,
             SearchUseRegex,
@@ -278,6 +279,7 @@ public sealed partial class MainViewModel : ObservableObject
             return new BatchReplaceResult();
         }
 
+        await SaveDirtyTabsAsync();
         var result = await _indexService.ReplaceInVaultAsync(
             SearchQuery,
             ReplaceQuery,
@@ -292,23 +294,9 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 if (result.UpdatedContents.TryGetValue(tab.RelativePath!, out var updatedContent))
                 {
-                    tab.Content = updatedContent;
+                    ReplaceTabContent(tab, updatedContent);
                     tab.IsDirty = false;
                     tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath!);
-                    var meta = _parserService.Parse(updatedContent, tab.Title);
-                    tab.WordCount = meta.WordCount;
-                    tab.LineCount = meta.LineCount;
-
-                    if (tab == ActiveTab)
-                    {
-                        ActiveNoteContentLoaded?.Invoke(this, tab);
-                        UpdateStatusBar(tab);
-                    }
-
-                    if (tab == SecondaryTab)
-                    {
-                        SecondaryNoteContentLoaded?.Invoke(this, tab);
-                    }
                 }
             }
 

@@ -14,7 +14,7 @@
 | Windows | Windows 11（build 22000 以上）x64 |
 | .NET SDK | 10.0.x |
 | Visual Studio | 2022 17.12 以上（建議，需 Windows App SDK 工作負載）或使用 CLI |
-| Node.js | 20 以上（僅重建前端編輯器時需要） |
+| Node.js | 20 以上（`dotnet build` 會用它產生前端編輯器） |
 | Git | 任意近期版本 |
 
 > 專案採 Central Package Management，請勿在 `.csproj` 中直接指定套件版本。
@@ -67,7 +67,7 @@ dotnet format --verify-no-changes
 
 ## 5. 前端編輯器開發
 
-編輯器原始碼位於 `web-editor/`，使用 esbuild 打包。若修改 `web-editor/src/editor.js` 或相關樣式，需重新建置：
+編輯器原始碼位於 `web-editor/`，使用 esbuild 打包。`dotnet build` 會在原始碼有變動時自動重建（首次建置會先執行 `npm ci`）。打包產物不納入版控。也可以手動建置：
 
 ```powershell
 npm install --prefix web-editor

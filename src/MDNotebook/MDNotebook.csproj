@@ -32,7 +32,8 @@
     <Content Include="Assets\AppIcon.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Assets\Web\**\*">
+    <!-- Hand-written web files. The generated ones are added by IncludeWebEditorOutputs. -->
+    <Content Include="Assets\Web\**\*" Exclude="Assets\Web\editor.bundle.js;Assets\Web\chunks\**;Assets\Web\katex.min.css;Assets\Web\fonts\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
@@ -40,4 +41,30 @@
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
+
+  <!-- The editor bundle is not in version control; it is built here (needs Node.js 20+). -->
+  <PropertyGroup>
+    <WebEditorDir>$(MSBuildThisFileDirectory)..\..\web-editor\</WebEditorDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <WebEditorInput Include="$(WebEditorDir)src\**\*;$(WebEditorDir)build.mjs;$(WebEditorDir)package-lock.json" />
+  </ItemGroup>
+
+  <Target Name="RestoreWebEditor" Inputs="$(WebEditorDir)package-lock.json" Outputs="$(WebEditorDir)node_modules\.package-lock.json">
+    <Exec Command="npm ci --no-audit --no-fund" WorkingDirectory="$(WebEditorDir)" />
+  </Target>
+
+  <Target Name="BuildWebEditor" DependsOnTargets="RestoreWebEditor" Inputs="@(WebEditorInput)" Outputs="$(MSBuildThisFileDirectory)Assets\Web\editor.bundle.js">
+    <Exec Command="npm run build" WorkingDirectory="$(WebEditorDir)" />
+  </Target>
+
+  <!-- Globbed after the build so that a fresh clone ships the files on its first build. -->
+  <Target Name="IncludeWebEditorOutputs" DependsOnTargets="BuildWebEditor" BeforeTargets="AssignTargetPaths">
+    <ItemGroup>
+      <Content Include="Assets\Web\editor.bundle.js;Assets\Web\chunks\*.js;Assets\Web\katex.min.css;Assets\Web\fonts\*.woff2">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </Content>
+    </ItemGroup>
+  </Target>
 </Project>
