@@ -33,6 +33,8 @@ public sealed partial class MainViewModel : ObservableObject
     private int _refreshRunning;
     private int _refreshPending;
     private bool _globalGraphDirty;
+    private int _searchVersion;
+    private int _globalGraphVersion;
     private string? _autocompleteSignature;
     private CancellationTokenSource? _refreshCts;
 
@@ -208,8 +210,30 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>Set by the view: delivers edits still debounced inside the web editors.</summary>
+    public Func<Task>? FlushEditorsAsync { get; set; }
+
+    public Task FlushPendingEditsAsync() => FlushEditorsAsync?.Invoke() ?? Task.CompletedTask;
+
     public async Task OpenVaultAsync(string vaultPath)
     {
+        // Tabs of the current vault are discarded below, so persist them while
+        // their paths still resolve against it. Abort the switch if that fails.
+        try
+        {
+            await FlushPendingEditsAsync();
+            foreach (var tab in Tabs.Where(t => t.Kind == TabKind.Note && t.IsDirty).ToList())
+            {
+                await SaveTabAsync(tab);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "切換知識庫前儲存失敗");
+            ErrorMessage = $"切換知識庫前儲存失敗：{ex.Message}";
+            return;
+        }
+
         // Cancel any index work still running for the previous vault.
         _refreshCts?.Cancel();
         _refreshCts?.Dispose();
@@ -413,11 +437,18 @@ public sealed partial class MainViewModel : ObservableObject
 
     private async Task RefreshGlobalGraphAsync()
     {
-        GlobalGraphData = await _indexService.GetGlobalGraphAsync(
+        var version = ++_globalGraphVersion;
+        var graph = await _indexService.GetGlobalGraphAsync(
             _settingsService.Current.ShowOrphansInGraph,
             _settingsService.Current.ShowUnresolvedInGraph,
             string.IsNullOrWhiteSpace(GraphTagFilter) ? null : GraphTagFilter,
             string.IsNullOrWhiteSpace(GraphFolderFilter) ? null : GraphFolderFilter);
+        if (version != _globalGraphVersion)
+        {
+            return;
+        }
+
+        GlobalGraphData = graph;
         _globalGraphDirty = false;
     }
 

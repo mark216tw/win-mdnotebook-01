@@ -78,3 +78,14 @@ export function sanitizeHtml(dirtyHtml) {
   walk(tpl.content);
   return tpl.innerHTML;
 }
+
+/** Smallest single replacement turning oldText into newText (null when equal). */
+export function computeMinimalChange(oldText, newText) {
+  if (oldText === newText) return null;
+  const max = Math.min(oldText.length, newText.length);
+  let start = 0;
+  while (start < max && oldText[start] === newText[start]) start++;
+  let tail = 0;
+  while (tail < max - start && oldText[oldText.length - 1 - tail] === newText[newText.length - 1 - tail]) tail++;
+  return { from: start, to: oldText.length - tail, insert: newText.slice(start, newText.length - tail) };
+}

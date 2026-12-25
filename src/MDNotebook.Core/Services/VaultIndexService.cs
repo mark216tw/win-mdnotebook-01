@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using Com.MdNotebook.Core.Data;
@@ -7,6 +8,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Com.MdNotebook.Core.Services;
 
+/// <remarks>
+/// SQLite has no asynchronous I/O, so its "async" calls run on the caller's
+/// thread. Every public operation therefore hops to the thread pool.
+/// </remarks>
 public sealed partial class VaultIndexService
 {
     // Bump this whenever the index schema changes. A mismatch safely rebuilds the
@@ -19,8 +24,13 @@ public sealed partial class VaultIndexService
     private readonly string? _customDbDirectory;
     private readonly SemaphoreSlim _indexLock = new(1, 1);
     private string[] _excludedFolderPrefixes = [];
-    private string? _currentDbPath;
-    private string? _initializedDbPath;
+    private volatile string? _currentDbPath;
+    private volatile string? _initializedDbPath;
+
+    // Queries can now overlap indexing, so they must wait out a schema (re)build.
+    [MemberNotNullWhen(true, nameof(_currentDbPath))]
+    private bool IsIndexReady =>
+        _currentDbPath is { } current && string.Equals(current, _initializedDbPath, StringComparison.OrdinalIgnoreCase);
 
     public VaultIndexService(
         VaultService vaultService,
@@ -75,7 +85,10 @@ public sealed partial class VaultIndexService
         return false;
     }
 
-    public async Task InitializeAndIndexVaultAsync(CancellationToken cancellationToken = default)
+    public Task InitializeAndIndexVaultAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => InitializeAndIndexVaultCoreAsync(cancellationToken), cancellationToken);
+
+    private async Task InitializeAndIndexVaultCoreAsync(CancellationToken cancellationToken = default)
     {
         var vaultPath = _vaultService.CurrentVaultPath;
         if (string.IsNullOrEmpty(vaultPath))
@@ -178,7 +191,10 @@ public sealed partial class VaultIndexService
         }
     }
 
-    public async Task IndexSingleNoteAsync(string relativePath, string content, CancellationToken cancellationToken = default)
+    public Task IndexSingleNoteAsync(string relativePath, string content, CancellationToken cancellationToken = default) =>
+        Task.Run(() => IndexSingleNoteCoreAsync(relativePath, content, cancellationToken), cancellationToken);
+
+    private async Task IndexSingleNoteCoreAsync(string relativePath, string content, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(_currentDbPath) || IsExcludedPath(relativePath))
         {
@@ -215,9 +231,12 @@ public sealed partial class VaultIndexService
         }
     }
 
-    public async Task<List<NoteSummary>> GetAllNoteSummariesAsync(CancellationToken cancellationToken = default)
+    public Task<List<NoteSummary>> GetAllNoteSummariesAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetAllNoteSummariesCoreAsync(cancellationToken), cancellationToken);
+
+    private async Task<List<NoteSummary>> GetAllNoteSummariesCoreAsync(CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath))
+        if (!IsIndexReady)
         {
             return [];
         }
@@ -239,11 +258,16 @@ public sealed partial class VaultIndexService
             .ToList();
     }
 
-    public async Task<NoteSummary?> GetNoteSummaryAsync(
+    public Task<NoteSummary?> GetNoteSummaryAsync(
+        string relativePath,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetNoteSummaryCoreAsync(relativePath, cancellationToken), cancellationToken);
+
+    private async Task<NoteSummary?> GetNoteSummaryCoreAsync(
         string relativePath,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath) || string.IsNullOrWhiteSpace(relativePath))
+        if (!IsIndexReady || string.IsNullOrWhiteSpace(relativePath))
         {
             return null;
         }
@@ -269,9 +293,12 @@ public sealed partial class VaultIndexService
                 : note.AliasesCsv.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
     }
 
-    public async Task<List<TagNode>> GetTagTreeAsync(CancellationToken cancellationToken = default)
+    public Task<List<TagNode>> GetTagTreeAsync(CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetTagTreeCoreAsync(cancellationToken), cancellationToken);
+
+    private async Task<List<TagNode>> GetTagTreeCoreAsync(CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath))
+        if (!IsIndexReady)
         {
             return [];
         }

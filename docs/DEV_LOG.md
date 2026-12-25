@@ -4,6 +4,32 @@
 
 ---
 
+## 2026-12-26 - v1.6.14
+
+### 目標
+修正筆記內容可能遺失的情境，並將索引工作移出 UI 執行緒。
+
+### 變更
+- `web-editor/src/editor.js`、`utils.js`、`MarkdownEditorView.xaml.cs`、`MainWindow*.cs`：新增 `flush` / `flushed` / `syncContent` 訊息；`contentChanged` 附帶 `docId`（改用頁籤 `Id`，重新命名後仍有效）；存檔、關閉、切換知識庫前先 flush；分割視窗同步。
+- `VaultService.cs`：`SaveNoteAsync` 以暫存檔加 `File.Replace` 寫入；`DeleteItem` / `DeleteAttachments` 改送資源回收筒並拒絕刪除根目錄；watcher 抑制自身寫入的所有事件類型（檔案已不存在時不抑制）。
+- `VaultIndexService*.cs`：公開方法以 `Task.Run` 執行；索引結構就緒前查詢回傳空結果。
+- `MainViewModel*.cs`：忽略過期的查詢結果；`SaveTabAsync` 寫入期間的新輸入仍保持未儲存。
+- 新增 `VaultSafetyTests.cs`、`content-sync.test.mjs`。
+
+### 問題與解法
+- SQLite 不支援非同步 I/O，`await` 查詢實際在呼叫端執行緒執行 → 改以 `Task.Run`。
+- `dotnet build` 的輸出在 `bin/x64/Debug/`，`bin/Debug/` 為舊輸出，實測時勿用錯。
+
+### 驗證
+- `dotnet build`：0 警告 0 錯誤；`dotnet test`：35 / 35；`npm test`：8 / 8。
+- 以暫時知識庫實機驗證：快速切換分頁、立即關閉視窗、分割視窗雙向同步、外部修改重新載入；另確認刪除項目出現在資源回收筒。
+
+### 待辦／已知限制
+- 未量測大型知識庫的效能差異。
+- 檔案變動仍會全庫重掃（評估項目第 7 點）。
+
+---
+
 ## 2026-12-23 - v1.6.13
 
 ### 目標

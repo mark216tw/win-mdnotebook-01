@@ -8,12 +8,18 @@ namespace Com.MdNotebook.Core.Services;
 
 public sealed partial class VaultIndexService
 {
-    public async Task<List<BacklinkItem>> GetBacklinksAsync(
+    public Task<List<BacklinkItem>> GetBacklinksAsync(
+        string targetRelativePath,
+        bool includeUnlinkedMentions = true,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetBacklinksCoreAsync(targetRelativePath, includeUnlinkedMentions, cancellationToken), cancellationToken);
+
+    private async Task<List<BacklinkItem>> GetBacklinksCoreAsync(
         string targetRelativePath,
         bool includeUnlinkedMentions = true,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath))
+        if (!IsIndexReady)
         {
             return [];
         }
@@ -90,9 +96,12 @@ public sealed partial class VaultIndexService
         return results;
     }
 
-    public async Task<List<NoteLink>> GetOutgoingLinksAsync(string sourceRelativePath, CancellationToken cancellationToken = default)
+    public Task<List<NoteLink>> GetOutgoingLinksAsync(string sourceRelativePath, CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetOutgoingLinksCoreAsync(sourceRelativePath, cancellationToken), cancellationToken);
+
+    private async Task<List<NoteLink>> GetOutgoingLinksCoreAsync(string sourceRelativePath, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath))
+        if (!IsIndexReady)
         {
             return [];
         }
@@ -113,7 +122,16 @@ public sealed partial class VaultIndexService
             l.ContextSnippet)).ToList();
     }
 
-    public async Task<List<SearchResultItem>> SearchAsync(
+    public Task<List<SearchResultItem>> SearchAsync(
+        string query,
+        bool useRegex = false,
+        bool caseSensitive = false,
+        string? tagFilter = null,
+        string? folderFilter = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => SearchCoreAsync(query, useRegex, caseSensitive, tagFilter, folderFilter, cancellationToken), cancellationToken);
+
+    private async Task<List<SearchResultItem>> SearchCoreAsync(
         string query,
         bool useRegex = false,
         bool caseSensitive = false,
@@ -121,7 +139,7 @@ public sealed partial class VaultIndexService
         string? folderFilter = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath))
+        if (!IsIndexReady)
         {
             return [];
         }
@@ -219,7 +237,16 @@ public sealed partial class VaultIndexService
         return results.OrderByDescending(r => r.Matches.Count).ThenBy(r => r.NoteName).ToList();
     }
 
-    public async Task<(int FileCount, int OccurrenceCount)> CountOccurrencesAsync(
+    public Task<(int FileCount, int OccurrenceCount)> CountOccurrencesAsync(
+        string query,
+        bool useRegex = false,
+        bool caseSensitive = false,
+        string? tagFilter = null,
+        string? folderFilter = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => CountOccurrencesCoreAsync(query, useRegex, caseSensitive, tagFilter, folderFilter, cancellationToken), cancellationToken);
+
+    private async Task<(int FileCount, int OccurrenceCount)> CountOccurrencesCoreAsync(
         string query,
         bool useRegex = false,
         bool caseSensitive = false,
@@ -227,7 +254,7 @@ public sealed partial class VaultIndexService
         string? folderFilter = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath) || string.IsNullOrEmpty(query))
+        if (!IsIndexReady || string.IsNullOrEmpty(query))
         {
             return (0, 0);
         }
@@ -254,7 +281,17 @@ public sealed partial class VaultIndexService
         return (fileCount, totalOccurrences);
     }
 
-    public async Task<BatchReplaceResult> ReplaceInVaultAsync(
+    public Task<BatchReplaceResult> ReplaceInVaultAsync(
+        string query,
+        string replacement,
+        bool useRegex = false,
+        bool caseSensitive = false,
+        string? tagFilter = null,
+        string? folderFilter = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => ReplaceInVaultCoreAsync(query, replacement, useRegex, caseSensitive, tagFilter, folderFilter, cancellationToken), cancellationToken);
+
+    private async Task<BatchReplaceResult> ReplaceInVaultCoreAsync(
         string query,
         string replacement,
         bool useRegex = false,
@@ -264,7 +301,7 @@ public sealed partial class VaultIndexService
         CancellationToken cancellationToken = default)
     {
         var result = new BatchReplaceResult();
-        if (string.IsNullOrEmpty(_currentDbPath) || string.IsNullOrEmpty(query))
+        if (!IsIndexReady || string.IsNullOrEmpty(query))
         {
             return result;
         }

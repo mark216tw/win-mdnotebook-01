@@ -102,7 +102,7 @@ public sealed partial class MainWindow
                 var confirmDialog = new ContentDialog
                 {
                     Title = ResourceHelper.GetString("Dialog_DeleteTitle", "確認刪除"),
-                    Content = $"確定要永久刪除這 {selectedPaths.Count} 個未引用附件嗎？此操作無法復原。",
+                    Content = $"確定要刪除這 {selectedPaths.Count} 個未引用附件嗎？將移至資源回收筒（網路磁碟等不支援的位置會永久刪除）。",
                     PrimaryButtonText = ResourceHelper.GetString("Action_Delete", "刪除"),
                     CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
                     DefaultButton = ContentDialogButton.Close,

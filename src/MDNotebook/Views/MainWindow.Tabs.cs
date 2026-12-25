@@ -169,6 +169,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        await _viewModel.FlushPendingEditsAsync();
         if (tab.Kind == TabKind.Note && tab.IsDirty)
         {
             var dialog = new ContentDialog

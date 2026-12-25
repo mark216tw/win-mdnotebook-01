@@ -21,6 +21,7 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        var version = ++_searchVersion;
         try
         {
             ErrorMessage = null;
@@ -30,6 +31,11 @@ public sealed partial class MainViewModel : ObservableObject
                 SearchCaseSensitive,
                 string.IsNullOrWhiteSpace(SearchTagFilter) ? null : SearchTagFilter,
                 string.IsNullOrWhiteSpace(SearchFolderFilter) ? null : SearchFolderFilter);
+
+            if (version != _searchVersion)
+            {
+                return;
+            }
 
             SearchResults.Clear();
             foreach (var r in results)
@@ -46,9 +52,13 @@ public sealed partial class MainViewModel : ObservableObject
                 ? ResourceHelper.GetString("Search_NoResults", "找不到符合的筆記內容")
                 : ResourceHelper.Format("Search_ResultSummary", results.Count, totalMatches);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (version == _searchVersion)
         {
             ErrorMessage = $"搜尋語法錯誤：{ex.Message}";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "忽略過期的搜尋錯誤");
         }
     }
 
@@ -369,6 +379,11 @@ public sealed partial class MainViewModel : ObservableObject
         var allBacklinks = await _indexService.GetBacklinksAsync(
             tab.RelativePath,
             includeUnlinkedMentions: includeUnlinkedMentions);
+        if (ActiveTab != tab)
+        {
+            return;
+        }
+
         Backlinks.Clear();
         if (includeUnlinkedMentions)
         {
@@ -388,6 +403,11 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         var outgoing = await _indexService.GetOutgoingLinksAsync(tab.RelativePath);
+        if (ActiveTab != tab)
+        {
+            return;
+        }
+
         OutgoingLinks.Clear();
         foreach (var link in outgoing)
         {
@@ -396,9 +416,15 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (includeLocalGraph)
         {
-            LocalGraphData = await _indexService.GetLocalGraphAsync(
+            var localGraph = await _indexService.GetLocalGraphAsync(
                 tab.RelativePath,
                 _settingsService.Current.LocalGraphDepth);
+            if (ActiveTab != tab)
+            {
+                return;
+            }
+
+            LocalGraphData = localGraph;
             GraphDataUpdated?.Invoke(this, EventArgs.Empty);
         }
     }

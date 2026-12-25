@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
     private Views.Pages.TemplatesPage? _templatesView;
     private bool _isSyncingTabs;
     private bool _allowCloseWithoutPrompt;
+    private bool _isClosing;
     private GraphData? _renderedGlobalGraph;
     private GraphData? _renderedLocalGraph;
     private string? _renderedGraphCenter;
@@ -151,11 +152,12 @@ public sealed partial class MainWindow : Window
 
         _viewModel.ActiveNoteContentLoaded += OnActiveNoteContentLoaded;
         _viewModel.SecondaryNoteContentLoaded += OnSecondaryNoteContentLoaded;
-        _viewModel.NoteTabClosed += (_, relPath) =>
+        _viewModel.NoteTabClosed += (_, docId) =>
         {
-            EditorView.CloseDocument(relPath);
-            SecondaryEditorView.CloseDocument(relPath);
+            EditorView.CloseDocument(docId);
+            SecondaryEditorView.CloseDocument(docId);
         };
+        _viewModel.FlushEditorsAsync = () => Task.WhenAll(EditorView.FlushAsync(), SecondaryEditorView.FlushAsync());
         _viewModel.ScrollToLineRequested += (_, line) => EditorView.ScrollToLine(line);
         _viewModel.GraphDataUpdated += (_, _) => SyncGraphs();
         _viewModel.AutocompleteDataUpdated += (_, _) =>
@@ -172,13 +174,7 @@ public sealed partial class MainWindow : Window
 
         _themeService.ThemeChanged += (_, _) => SyncThemeToWebViews();
 
-        EditorView.ContentChanged += (_, content) =>
-        {
-            if (_viewModel.ActiveTab is { Kind: TabKind.Note } tab)
-            {
-                _viewModel.HandleEditorContentChanged(tab, content);
-            }
-        };
+        EditorView.ContentChanged += (_, e) => OnEditorContentChanged(EditorView, e.DocId, e.Content);
         EditorView.WikiLinkClicked += async (_, link) => await _viewModel.OpenWikiLinkAsync(link.Target, link.Anchor);
         EditorView.SaveRequested += async (_, _) => await _viewModel.SaveActiveNoteAsync();
         EditorView.ViewModeChanged += (_, mode) => _viewModel.SetActiveTabViewMode(mode);
@@ -199,14 +195,7 @@ public sealed partial class MainWindow : Window
         EditorView.CopyPathRequested += (_, _) => CopyNotePath(_viewModel.ActiveTab?.RelativePath, fullPath: true);
         _viewModel.ExternalContentConflictDetected += OnExternalContentConflictDetected;
 
-        SecondaryEditorView.ContentChanged += (_, content) =>
-        {
-            if (_viewModel.SecondaryTab is { Kind: TabKind.Note } tab)
-            {
-                _viewModel.HandleEditorContentChanged(tab, content);
-                SecondaryTabTitleText.Text = tab.DisplayHeader;
-            }
-        };
+        SecondaryEditorView.ContentChanged += (_, e) => OnEditorContentChanged(SecondaryEditorView, e.DocId, e.Content);
         SecondaryEditorView.WikiLinkClicked += async (_, link) => await _viewModel.OpenWikiLinkAsync(link.Target, link.Anchor);
         SecondaryEditorView.SaveRequested += async (_, _) =>
         {
@@ -240,6 +229,24 @@ public sealed partial class MainWindow : Window
 
         GlobalGraphView.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
         LocalGraphView.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
+    }
+
+    private void OnEditorContentChanged(MarkdownEditorView source, string? docId, string content)
+    {
+        // Resolve by document id: the active tab may already have changed.
+        var tab = _viewModel.Tabs.FirstOrDefault(t => t.Kind == TabKind.Note && t.Id == docId);
+        if (tab is null)
+        {
+            return;
+        }
+
+        _viewModel.HandleEditorContentChanged(tab, content);
+        var other = ReferenceEquals(source, EditorView) ? SecondaryEditorView : EditorView;
+        other.SyncContent(tab.Id, content);
+        if (ReferenceEquals(tab, _viewModel.SecondaryTab))
+        {
+            SecondaryTabTitleText.Text = tab.DisplayHeader;
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -517,7 +524,7 @@ public sealed partial class MainWindow : Window
     private void OnActiveNoteContentLoaded(object? sender, WorkspaceTabViewModel tab)
     {
         EditorView.SetVaultPath(_viewModel.CurrentVaultPath);
-        EditorView.LoadDocument(tab.Content, tab.ViewMode, tab.RelativePath);
+        EditorView.LoadDocument(tab.Content, tab.ViewMode, tab.Id);
         EditorView.UpdateAutocomplete(_viewModel.AllNotes, _viewModel.GetAllTagStrings());
         SyncEditorFilePath(EditorView, tab.RelativePath);
         SyncActiveFilePathStatus();
@@ -527,7 +534,7 @@ public sealed partial class MainWindow : Window
     private void OnSecondaryNoteContentLoaded(object? sender, WorkspaceTabViewModel tab)
     {
         SecondaryEditorView.SetVaultPath(_viewModel.CurrentVaultPath);
-        SecondaryEditorView.LoadDocument(tab.Content, tab.ViewMode, tab.RelativePath);
+        SecondaryEditorView.LoadDocument(tab.Content, tab.ViewMode, tab.Id);
         SecondaryEditorView.UpdateAutocomplete(_viewModel.AllNotes, _viewModel.GetAllTagStrings());
         SecondaryTabTitleText.Text = tab.DisplayHeader;
         ToolTipService.SetToolTip(SecondaryTabTitleText, GetTabToolTip(tab));
@@ -849,59 +856,79 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _windowStateService.CaptureWindowState(this);
-        _viewModel.SettingsService.Current.WindowState.IsLeftPaneOpen = _viewModel.IsLeftPaneOpen;
-        _viewModel.SettingsService.Current.WindowState.IsRightPaneOpen = _viewModel.IsRightPaneOpen;
-        if (_viewModel.IsLeftPaneOpen && LeftPaneColumn.ActualWidth > MinSidePaneWidth)
+        // Always cancel first: the editors have to be flushed asynchronously
+        // before we know whether there are unsaved changes.
+        args.Cancel = true;
+        if (_isClosing)
         {
-            _viewModel.SettingsService.Current.WindowState.LeftPaneWidth = LeftPaneColumn.ActualWidth;
-        }
-
-        if (_viewModel.IsRightPaneOpen && RightPaneColumn.ActualWidth > MinSidePaneWidth)
-        {
-            _viewModel.SettingsService.Current.WindowState.RightPaneWidth = RightPaneColumn.ActualWidth;
-        }
-
-        _viewModel.SaveSessionState();
-
-        var dirtyTabs = _viewModel.Tabs.Where(t => t.Kind == TabKind.Note && t.IsDirty).ToList();
-        if (dirtyTabs.Count == 0)
-        {
-            await _viewModel.SettingsService.SaveAsync();
-            CleanupWebViews();
             return;
         }
 
-        args.Cancel = true;
-
-        var dialog = new ContentDialog
+        _isClosing = true;
+        try
         {
-            Title = ResourceHelper.GetString("Dialog_UnsavedTitle", "尚有未儲存的變更"),
-            Content = $"目前有 {dirtyTabs.Count} 篇筆記尚未儲存，是否要儲存後再關閉？",
-            PrimaryButtonText = ResourceHelper.GetString("Dialog_SaveAndClose", "儲存並關閉"),
-            SecondaryButtonText = ResourceHelper.GetString("Dialog_DiscardChanges", "不儲存"),
-            CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = RootGrid.XamlRoot,
-        };
+            await Task.Yield();
+            await _viewModel.FlushPendingEditsAsync();
 
-        var result = await dialog.ShowAsync();
-        if (result == ContentDialogResult.Primary)
-        {
-            foreach (var tab in dirtyTabs)
+            _windowStateService.CaptureWindowState(this);
+            _viewModel.SettingsService.Current.WindowState.IsLeftPaneOpen = _viewModel.IsLeftPaneOpen;
+            _viewModel.SettingsService.Current.WindowState.IsRightPaneOpen = _viewModel.IsRightPaneOpen;
+            if (_viewModel.IsLeftPaneOpen && LeftPaneColumn.ActualWidth > MinSidePaneWidth)
             {
-                await _viewModel.SaveTabAsync(tab);
+                _viewModel.SettingsService.Current.WindowState.LeftPaneWidth = LeftPaneColumn.ActualWidth;
+            }
+
+            if (_viewModel.IsRightPaneOpen && RightPaneColumn.ActualWidth > MinSidePaneWidth)
+            {
+                _viewModel.SettingsService.Current.WindowState.RightPaneWidth = RightPaneColumn.ActualWidth;
+            }
+
+            _viewModel.SaveSessionState();
+
+            var dirtyTabs = _viewModel.Tabs.Where(t => t.Kind == TabKind.Note && t.IsDirty).ToList();
+            if (dirtyTabs.Count > 0)
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = ResourceHelper.GetString("Dialog_UnsavedTitle", "尚有未儲存的變更"),
+                    Content = $"目前有 {dirtyTabs.Count} 篇筆記尚未儲存，是否要儲存後再關閉？",
+                    PrimaryButtonText = ResourceHelper.GetString("Dialog_SaveAndClose", "儲存並關閉"),
+                    SecondaryButtonText = ResourceHelper.GetString("Dialog_DiscardChanges", "不儲存"),
+                    CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = RootGrid.XamlRoot,
+                };
+
+                var result = await dialog.ShowAsync();
+                if (result == ContentDialogResult.None)
+                {
+                    return;
+                }
+
+                if (result == ContentDialogResult.Primary)
+                {
+                    foreach (var tab in dirtyTabs)
+                    {
+                        await _viewModel.SaveTabAsync(tab);
+                    }
+                }
             }
 
             await _viewModel.SettingsService.SaveAsync();
+
+            // Window.Close() does not raise AppWindow.Closing, so clean up here.
             _allowCloseWithoutPrompt = true;
+            CleanupWebViews();
             Close();
         }
-        else if (result == ContentDialogResult.Secondary)
+        catch (Exception ex)
         {
-            await _viewModel.SettingsService.SaveAsync();
-            _allowCloseWithoutPrompt = true;
-            Close();
+            // Keep the window open so unsaved text is not lost.
+            _viewModel.ErrorMessage = $"關閉前儲存失敗：{ex.Message}";
+        }
+        finally
+        {
+            _isClosing = false;
         }
     }
 

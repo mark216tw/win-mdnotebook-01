@@ -6,14 +6,22 @@ namespace Com.MdNotebook.Core.Services;
 
 public sealed partial class VaultIndexService
 {
-    public async Task<GraphData> GetGlobalGraphAsync(
+    public Task<GraphData> GetGlobalGraphAsync(
+        bool includeOrphans = true,
+        bool includeUnresolved = true,
+        string? tagFilter = null,
+        string? folderFilter = null,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetGlobalGraphCoreAsync(includeOrphans, includeUnresolved, tagFilter, folderFilter, cancellationToken), cancellationToken);
+
+    private async Task<GraphData> GetGlobalGraphCoreAsync(
         bool includeOrphans = true,
         bool includeUnresolved = true,
         string? tagFilter = null,
         string? folderFilter = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath))
+        if (!IsIndexReady)
         {
             return new GraphData();
         }
@@ -133,11 +141,16 @@ public sealed partial class VaultIndexService
     /// Returns the notes that contain a wiki-link pointing at <paramref name="noteName"/>.
     /// Returns <c>null</c> when the index is unavailable (callers should fall back to a full scan).
     /// </summary>
-    public async Task<List<string>?> GetNotesReferencingNameAsync(
+    public Task<List<string>?> GetNotesReferencingNameAsync(
+        string noteName,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetNotesReferencingNameCoreAsync(noteName, cancellationToken), cancellationToken);
+
+    private async Task<List<string>?> GetNotesReferencingNameCoreAsync(
         string noteName,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath) || string.IsNullOrWhiteSpace(noteName))
+        if (!IsIndexReady || string.IsNullOrWhiteSpace(noteName))
         {
             return null;
         }
@@ -151,12 +164,18 @@ public sealed partial class VaultIndexService
             .ConfigureAwait(false);
     }
 
-    public async Task<GraphData> GetLocalGraphAsync(
+    public Task<GraphData> GetLocalGraphAsync(
+        string centerRelativePath,
+        int depth = 1,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => GetLocalGraphCoreAsync(centerRelativePath, depth, cancellationToken), cancellationToken);
+
+    private async Task<GraphData> GetLocalGraphCoreAsync(
         string centerRelativePath,
         int depth = 1,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_currentDbPath) || string.IsNullOrWhiteSpace(centerRelativePath))
+        if (!IsIndexReady || string.IsNullOrWhiteSpace(centerRelativePath))
         {
             return new GraphData();
         }

@@ -26,6 +26,8 @@ public sealed partial class MarkdownEditorView : UserControl
     private readonly Dictionary<string, TaskCompletionSource<string>> _exportHtmlWaiters = [];
     private readonly Dictionary<string, TaskCompletionSource<bool>> _printReadyWaiters = [];
 
+    private readonly Dictionary<string, TaskCompletionSource<bool>> _flushWaiters = [];
+
     private bool _isReady;
     private bool _isInitializing;
     private Task? _initTask;
@@ -44,7 +46,7 @@ public sealed partial class MarkdownEditorView : UserControl
 
     public bool DeferInitialization { get; set; }
 
-    public event EventHandler<string>? ContentChanged;
+    public event EventHandler<(string? DocId, string Content)>? ContentChanged;
     public event EventHandler<(string Target, string? Anchor)>? WikiLinkClicked;
     public event EventHandler? SaveRequested;
     public event EventHandler<(string Base64, string Extension)>? ImageSaveRequested;
@@ -241,6 +243,51 @@ public sealed partial class MarkdownEditorView : UserControl
         if (_isReady && !string.IsNullOrEmpty(docId))
         {
             PostMessage(new { type = "closeDocument", docId });
+        }
+    }
+
+    /// <summary>
+    /// Makes the web editor deliver any debounced edits. Messages are ordered, so
+    /// <see cref="ContentChanged"/> has already been raised when this completes.
+    /// </summary>
+    public async Task FlushAsync()
+    {
+        if (!_isReady || EditorWebView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        var requestId = Guid.NewGuid().ToString("N");
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _flushWaiters[requestId] = tcs;
+        PostMessage(new { type = "flush", requestId });
+        try
+        {
+            if (await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(1))) != tcs.Task)
+            {
+                _logger?.LogWarning("等待編輯器送出內容逾時");
+            }
+        }
+        finally
+        {
+            _flushWaiters.Remove(requestId);
+        }
+    }
+
+    /// <summary>Mirrors edits made to the same document in the other split pane.</summary>
+    public void SyncContent(string docId, string content)
+    {
+        if (_currentDocId != docId || string.Equals(_currentContent, content, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _currentContent = content;
+        _pendingContent = content;
+        _frontmatterDirty = true;
+        if (_isReady)
+        {
+            PostMessage(new { type = "syncContent", docId, content });
         }
     }
 
@@ -544,8 +591,19 @@ public sealed partial class MarkdownEditorView : UserControl
                 case "contentChanged":
                     if (root.TryGetProperty("content", out var contentProp))
                     {
-                        _currentContent = contentProp.GetString() ?? string.Empty;
-                        ContentChanged?.Invoke(this, _currentContent);
+                        var content = contentProp.GetString() ?? string.Empty;
+                        var docId = root.TryGetProperty("docId", out var docProp) ? docProp.GetString() : null;
+
+                        // A flush for the outgoing document can arrive after the next
+                        // one was loaded; it must not overwrite the current content.
+                        if (docId == _currentDocId)
+                        {
+                            _currentContent = content;
+                            _pendingContent = content;
+                            _frontmatterDirty = true;
+                        }
+
+                        ContentChanged?.Invoke(this, (docId, content));
                     }
 
                     break;
@@ -603,6 +661,17 @@ public sealed partial class MarkdownEditorView : UserControl
                         if (_exportHtmlWaiters.TryGetValue(reqId, out var tcs))
                         {
                             tcs.TrySetResult(html);
+                        }
+
+                        break;
+                    }
+
+                case "flushed":
+                    {
+                        var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
+                        if (_flushWaiters.TryGetValue(reqId, out var tcs))
+                        {
+                            tcs.TrySetResult(true);
                         }
 
                         break;
@@ -749,7 +818,7 @@ public sealed partial class MarkdownEditorView : UserControl
         UpdateFrontmatterCountText();
     }
 
-    private void OnApplyFrontmatterClick(object sender, RoutedEventArgs e)
+    private async void OnApplyFrontmatterClick(object sender, RoutedEventArgs e)
     {
         var props = new List<FrontmatterProperty>();
         foreach (var (keyBox, valueBox, isListCheck) in _frontmatterRowControls)
@@ -763,10 +832,11 @@ public sealed partial class MarkdownEditorView : UserControl
             props.Add(new FrontmatterProperty(key, valueBox.Text.Trim(), isListCheck.IsChecked == true));
         }
 
+        await FlushAsync();
         var updated = _frontmatterParser.UpdateFrontmatter(_currentContent, props);
         _currentContent = updated;
         LoadDocument(updated, _currentMode, _currentDocId);
-        ContentChanged?.Invoke(this, updated);
+        ContentChanged?.Invoke(this, (_currentDocId, updated));
     }
 
     private void RebuildFrontmatterUi(string content)

@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Text;
 using Com.MdNotebook.Core.Models;
 using Microsoft.Extensions.Logging;
+using Microsoft.VisualBasic.FileIO;
+using SearchOption = System.IO.SearchOption;
 
 namespace Com.MdNotebook.Core.Services;
 
@@ -110,8 +112,45 @@ public sealed class VaultService : IDisposable
             Directory.CreateDirectory(dir);
         }
 
-        MarkInternalWrite(fullPath);
-        await File.WriteAllTextAsync(fullPath, content, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+        // Write beside the target and swap, so a crash or power loss never leaves
+        // a truncated note. The leading dot keeps the watcher and scans away.
+        var tempPath = Path.Combine(dir ?? _vaultRoot!, $".{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, content, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+            if (File.Exists(fullPath))
+            {
+                MarkInternalWrite(fullPath);
+                ReplaceFile(tempPath, fullPath);
+            }
+            else
+            {
+                // New file: let the watcher report it so the tree picks it up.
+                File.Move(tempPath, fullPath, overwrite: true);
+            }
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                File.Delete(tempPath);
+            }
+        }
+    }
+
+    private void ReplaceFile(string sourcePath, string targetPath)
+    {
+        try
+        {
+            // Keeps the target's creation time, attributes and permissions.
+            File.Replace(sourcePath, targetPath, destinationBackupFileName: null);
+        }
+        catch (Exception ex) when (ex is IOException or PlatformNotSupportedException && File.Exists(sourcePath))
+        {
+            // Some network and cloud file systems do not support ReplaceFile.
+            _logger.LogDebug(ex, "原子取代失敗，改用搬移覆寫：{Path}", targetPath);
+            File.Move(sourcePath, targetPath, overwrite: true);
+        }
     }
 
     public string GetUniqueNotePath(string noteName, string? folderRelativePath = null)
@@ -240,17 +279,23 @@ public sealed class VaultService : IDisposable
         return GetRelativePath(newFullPath);
     }
 
+    /// <summary>Moves a note or folder to the Recycle Bin.</summary>
     public void DeleteItem(string relativePath)
     {
         EnsureVaultOpen();
         var fullPath = GetFullPath(relativePath);
+        if (string.Equals(fullPath, _vaultRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("不可刪除知識庫根目錄。");
+        }
+
         if (Directory.Exists(fullPath))
         {
-            Directory.Delete(fullPath, recursive: true);
+            FileSystem.DeleteDirectory(fullPath, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
         }
         else if (File.Exists(fullPath))
         {
-            File.Delete(fullPath);
+            FileSystem.DeleteFile(fullPath, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
         }
     }
 
@@ -393,7 +438,7 @@ public sealed class VaultService : IDisposable
             var full = GetFullPath(relPath);
             if (File.Exists(full))
             {
-                File.Delete(full);
+                FileSystem.DeleteFile(full, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
                 deleted++;
             }
         }
@@ -705,14 +750,12 @@ public sealed class VaultService : IDisposable
             return;
         }
 
-        if (e.ChangeType == WatcherChangeTypes.Changed)
+        // A file that no longer exists is a real change even right after a save.
+        if (_suppressedWrites.TryGetValue(Path.GetFullPath(e.FullPath), out var expiresAt) &&
+            Environment.TickCount64 <= expiresAt &&
+            File.Exists(e.FullPath))
         {
-            var normalizedFull = Path.GetFullPath(e.FullPath);
-            if (_suppressedWrites.TryGetValue(normalizedFull, out var expiresAt) &&
-                Environment.TickCount64 <= expiresAt)
-            {
-                return;
-            }
+            return;
         }
 
         lock (_watcherLock)

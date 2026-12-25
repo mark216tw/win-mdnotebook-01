@@ -1,4 +1,4 @@
-import { EditorState, StateField, StateEffect, RangeSetBuilder } from '@codemirror/state';
+import { EditorState, StateField, StateEffect, RangeSetBuilder, Transaction } from '@codemirror/state';
 import {
   EditorView,
   Decoration,
@@ -18,6 +18,7 @@ import { tags, highlightCode, tagHighlighter } from '@lezer/highlight';
 import katex from 'katex';
 import { marked } from 'marked';
 import {
+  computeMinimalChange,
   escapeHtml,
   getCalloutMeta,
   getTodayIsoDate,
@@ -1148,6 +1149,7 @@ const customKeymap = keymap.of([
   {
     key: 'Mod-s',
     run: () => {
+      flushPendingContent();
       postToHost({ type: 'saveRequested' });
       return true;
     },
@@ -1541,12 +1543,33 @@ if (selectionToolbar) {
   });
 }
 
+// --- Content sync to host ---
+// Edits are debounced; anything that replaces the document, saves or closes must
+// flush first, otherwise the last keystrokes never reach the host.
+let emitTimer = null;
+
+function cancelPendingContent() {
+  clearTimeout(emitTimer);
+  emitTimer = null;
+}
+
+function emitContent() {
+  emitTimer = null;
+  // Serialise only when emitting instead of on every keystroke.
+  const content = editorView.state.doc.toString();
+  if (content === lastEmittedContent) return;
+  lastEmittedContent = content;
+  postToHost({ type: 'contentChanged', docId: currentDocId, content });
+}
+
+function flushPendingContent() {
+  if (emitTimer === null) return;
+  clearTimeout(emitTimer);
+  emitContent();
+}
+
 const emitPlugin = ViewPlugin.fromClass(
   class {
-    constructor(view) {
-      this.view = view;
-      this.timer = null;
-    }
     update(update) {
       if ((update.docChanged || update.selectionSet) && !suppressEmit) {
         scheduleCursorStats();
@@ -1556,25 +1579,15 @@ const emitPlugin = ViewPlugin.fromClass(
         hideSelectionToolbar();
       }
       if (update.docChanged && !suppressEmit) {
-        clearTimeout(this.timer);
-        this.view = update.view;
-        this.timer = setTimeout(() => {
-          if (!this.view) {
-            return;
-          }
-          // Serialise only after the debounce fires instead of on every keystroke.
-          const content = this.view.state.doc.toString();
-          if (content === lastEmittedContent) {
-            return;
-          }
-          lastEmittedContent = content;
-          postToHost({ type: 'contentChanged', content });
-        }, 200);
+        clearTimeout(emitTimer);
+        emitTimer = setTimeout(emitContent, 200);
+      } else if (update.focusChanged && !update.view.hasFocus) {
+        // Deferred: the view cannot be read back reliably mid-update.
+        queueMicrotask(flushPendingContent);
       }
     }
     destroy() {
-      clearTimeout(this.timer);
-      this.view = null;
+      cancelPendingContent();
     }
   }
 );
@@ -1788,6 +1801,13 @@ if (window.chrome && window.chrome.webview) {
       case 'loadDocument': {
         const incomingDocId = msg.docId || null;
         const incomingContent = msg.content || '';
+        // Switching documents: hand the outgoing edits to the host first. A reload
+        // of the same document is authoritative, so its pending edits are dropped.
+        if (incomingDocId !== currentDocId) {
+          flushPendingContent();
+        } else {
+          cancelPendingContent();
+        }
         suppressEmit = true;
 
         if (currentDocId && currentDocId !== incomingDocId) {
@@ -1817,9 +1837,29 @@ if (window.chrome && window.chrome.webview) {
         if (msg.docId) {
           docSessions.delete(msg.docId);
           if (currentDocId === msg.docId) {
+            cancelPendingContent();
             currentDocId = null;
           }
         }
+        break;
+      }
+      case 'flush': {
+        flushPendingContent();
+        postToHost({ type: 'flushed', requestId: msg.requestId || '' });
+        break;
+      }
+      case 'syncContent': {
+        // The same note was edited in the other split pane.
+        if (!msg.docId || msg.docId !== currentDocId) break;
+        const incoming = (msg.content || '').replace(/\r\n?/g, '\n');
+        const change = computeMinimalChange(editorView.state.doc.toString(), incoming);
+        cancelPendingContent();
+        lastEmittedContent = incoming;
+        if (!change) break;
+        suppressEmit = true;
+        editorView.dispatch({ changes: change, annotations: Transaction.addToHistory.of(false) });
+        suppressEmit = false;
+        if (currentMode === 'reading') renderReadingView(incoming);
         break;
       }
       case 'setMode': {

@@ -274,13 +274,16 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        await FlushPendingEditsAsync();
         CancelAutoSave(tab);
-        await _vaultService.SaveNoteAsync(tab.RelativePath, tab.Content);
-        tab.IsDirty = false;
+        var content = tab.Content;
+        await _vaultService.SaveNoteAsync(tab.RelativePath, content);
+        // Anything typed while the write was in flight is still unsaved.
+        tab.IsDirty = !string.Equals(tab.Content, content, StringComparison.Ordinal);
         tab.LastSyncedWriteTimeUtc = GetLastWriteTimeUtc(tab.RelativePath);
         UpdateStatusBar(tab);
 
-        await _indexService.IndexSingleNoteAsync(tab.RelativePath, tab.Content);
+        await _indexService.IndexSingleNoteAsync(tab.RelativePath, content);
 
         // Only refresh data that depends on the saved note. The global graph is
         // rebuilt lazily when the graph tab is next shown, avoiding a full
@@ -358,7 +361,7 @@ public sealed partial class MainViewModel : ObservableObject
         CancelPendingParse(tab);
         if (tab.Kind == TabKind.Note && !string.IsNullOrEmpty(tab.RelativePath))
         {
-            NoteTabClosed?.Invoke(this, tab.RelativePath);
+            NoteTabClosed?.Invoke(this, tab.Id);
         }
     }
 
@@ -412,6 +415,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task RenameItemAsync(string oldRelativePath, string newName)
     {
+        await FlushPendingEditsAsync();
         List<string>? referencingPaths = null;
         if (File.Exists(_vaultService.GetFullPath(oldRelativePath)))
         {
