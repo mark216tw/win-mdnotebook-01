@@ -4,6 +4,32 @@
 
 ---
 
+## 2026-12-26 - v1.8.0
+
+### 目標
+提升品質：圖示與入口、最小視窗、當機復原、錯誤訊息、高對比、授權資訊、記錄清理、拆分 `MainWindow`、前端套件弱點。
+
+### 變更
+- 圖示：反向連結 `E71B`、出向連結 `E8A7`、快速切換 `E8AB`；孤立附件入口移到設定頁。
+- `WindowMinSizeService`：下限 800×560 有效像素。
+- `CrashRecoveryService`、`ErrorMessageFormatter`、`LogRetention`（Core）；InfoBar 加「開啟記錄檔」。
+- 五款主題加 `HighContrast` 字典；`ThemeService` 高對比時改用系統色。
+- 拆出 `FileExplorerView`、`SearchPanelView`、`InspectorView` 與對應 ViewModel，移除 `MainWindow.FileTree.cs`。
+- KaTeX `^0.16.21` → `^0.19.2`，以 `overrides` 讓 Mermaid 共用。原因：GHSA-238p-pmpm-9mq7；不升 Mermaid 13 以避免大版本變動。
+
+### 問題與解法
+- 拆分後啟動即 `NullReferenceException`：面板在版面同步之後才初始化 → 移到 `SyncPaneVisibility` 之前。編譯與單元測試抓不到這類錯誤。
+
+### 驗證
+- `dotnet build`：0 警告 0 錯誤；`dotnet test` 55 / 55；`npm test` 23 / 23；`npm audit` 0。
+- 實機：啟動、知識庫載入、公式與 Mermaid 公式節點、新圖示、復原通知、舊記錄清除、搜尋面板、局部圖譜、設定頁維護與關於卡片、孤立附件對話框。
+- 實機發現既有問題：設定頁範本下拉顯示類別名稱 → 補 `DisplayMemberPath`（修正後僅確認可編譯）。
+
+### 待辦／已知限制
+- 未實機操作：大綱點擊、反向與出向連結清單、授權與第三方元件展開、檔案樹右鍵／拖放／重新命名、視窗縮放下限、高對比、實際當機時的副本寫入。
+- 當機副本取自主程式已收到的內容，編輯器尚未送出的最後幾個按鍵可能不在其中；原生層當機無法攔截。
+- `ErrorMessageFormatter` 的文字寫在 Core，未進資源檔。
+
 ## 2026-12-26 - v1.7.2
 
 ### 目標

@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            _viewModel.ErrorMessage = $"匯出 PDF 失敗：{ex.Message}";
+            _viewModel.ReportError("匯出 PDF ", ex);
         }
     }
 
@@ -77,7 +77,7 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            _viewModel.ErrorMessage = $"匯出 HTML 失敗：{ex.Message}";
+            _viewModel.ReportError("匯出 HTML ", ex);
         }
     }
 }

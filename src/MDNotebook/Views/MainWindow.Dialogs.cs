@@ -2,6 +2,7 @@ using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.ViewModels;
 using Com.MdNotebook.Core.Helpers;
 using Com.MdNotebook.Core.Models;
+using Com.MdNotebook.Core.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -366,7 +367,7 @@ public sealed partial class MainWindow
             _paletteCommands[$"配色主題：{name}"] = () => ApplyAppearanceAsync(_viewModel.SettingsService.Current.DisplayMode, palette);
         }
 
-        _paletteCommands[L("Cmd_NewNote", "新增筆記")] = () => PromptCreateNoteAsync(GetDefaultNewNoteFolder());
+        _paletteCommands[L("Cmd_NewNote", "新增筆記")] = () => FileExplorer.CreateNoteAsync();
         _paletteCommands[L("Cmd_DailyNote", "開啟或建立今日筆記")] = () => _viewModel.OpenDailyNoteAsync();
         _paletteCommands[L("Cmd_OpenGraph", "開啟全域關聯圖譜")] = () =>
         {
@@ -548,7 +549,8 @@ public sealed partial class MainWindow
                 }
                 catch (Exception ex)
                 {
-                    previewText.Text = ex.Message;
+                    _viewModel.LogError("讀取範本", ex);
+                    previewText.Text = ErrorMessageFormatter.Reason(ex);
                 }
             }
 
@@ -611,97 +613,9 @@ public sealed partial class MainWindow
         }
         catch (Exception ex)
         {
-            _viewModel.ErrorMessage = ResourceHelper.Format("Dialog_TemplateFailed", ex.Message);
+            _viewModel.LogError("套用範本", ex);
+            _viewModel.ErrorMessage = ResourceHelper.Format("Dialog_TemplateFailed", ErrorMessageFormatter.Reason(ex));
         }
-    }
-
-    private async Task<(string Name, string? TemplatePath, string? FolderPath)?> ShowCreateNoteDialogAsync(string? defaultFolderRelativePath)
-    {
-        var templates = _viewModel.TemplateService.GetTemplates(_viewModel.SettingsService.Current);
-        var options = new List<TemplateOptionViewModel>
-        {
-            new(ResourceHelper.GetString("Dialog_NewNoteBlank", "空白筆記"), null),
-        };
-        options.AddRange(templates.Select(t => new TemplateOptionViewModel(t.Name, t.RelativePath)));
-
-        var folders = _viewModel.VaultService.GetAllFolderRelativePaths();
-        var folderOptions = new List<TemplateOptionViewModel>
-        {
-            new(ResourceHelper.GetString("Dialog_VaultRoot", "（知識庫根目錄）"), null),
-        };
-        folderOptions.AddRange(folders.Select(f => new TemplateOptionViewModel(f, f)));
-
-        var input = new TextBox
-        {
-            Text = ResourceHelper.GetString("Dialog_NewNoteDefaultName", "未命名筆記"),
-            PlaceholderText = ResourceHelper.GetString("Dialog_NamePlaceholder", "請輸入名稱"),
-        };
-        input.SelectAll();
-
-        var folderCombo = new ComboBox
-        {
-            ItemsSource = folderOptions,
-            DisplayMemberPath = nameof(TemplateOptionViewModel.DisplayName),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        var defaultFolderIndex = folderOptions.FindIndex(o =>
-            !string.IsNullOrWhiteSpace(defaultFolderRelativePath) &&
-            string.Equals(o.RelativePath, defaultFolderRelativePath, StringComparison.OrdinalIgnoreCase));
-        folderCombo.SelectedIndex = defaultFolderIndex >= 0 ? defaultFolderIndex : 0;
-
-        var templateCombo = new ComboBox
-        {
-            ItemsSource = options,
-            DisplayMemberPath = nameof(TemplateOptionViewModel.DisplayName),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        var defaultTemplate = _viewModel.SettingsService.Current.NewNoteTemplatePath;
-        var defaultIndex = options.FindIndex(o =>
-            !string.IsNullOrWhiteSpace(defaultTemplate) &&
-            string.Equals(o.RelativePath, defaultTemplate, StringComparison.OrdinalIgnoreCase));
-        templateCombo.SelectedIndex = defaultIndex >= 0 ? defaultIndex : 0;
-
-        var container = new StackPanel { Spacing = 10, Width = 400 };
-        container.Children.Add(new TextBlock
-        {
-            Text = ResourceHelper.GetString("Dialog_NewNoteNameLabel", "筆記名稱"),
-        });
-        container.Children.Add(input);
-        container.Children.Add(new TextBlock
-        {
-            Text = ResourceHelper.GetString("Dialog_NewNoteFolderLabel", "儲存位置"),
-        });
-        container.Children.Add(folderCombo);
-        container.Children.Add(new TextBlock
-        {
-            Text = ResourceHelper.GetString("Dialog_NewNoteTemplateLabel", "套用範本"),
-        });
-        container.Children.Add(templateCombo);
-
-        var dialog = new ContentDialog
-        {
-            Title = ResourceHelper.GetString("Dialog_NewNoteTitle", "新增筆記"),
-            Content = container,
-            PrimaryButtonText = ResourceHelper.GetString("Action_Confirm", "確定"),
-            CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = RootGrid.XamlRoot,
-        };
-
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return null;
-        }
-
-        var name = input.Text.Trim();
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            return null;
-        }
-
-        var templatePath = (templateCombo.SelectedItem as TemplateOptionViewModel)?.RelativePath;
-        var folderPath = (folderCombo.SelectedItem as TemplateOptionViewModel)?.RelativePath;
-        return (name, templatePath, folderPath);
     }
 
     private async Task ShowMessageDialogAsync(string title, string content)

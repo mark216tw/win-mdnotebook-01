@@ -11,7 +11,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation.Collections;
 using Windows.Storage.Pickers;
@@ -22,8 +21,6 @@ namespace Com.MdNotebook.App.Views;
 
 public sealed partial class MainWindow : Window
 {
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _liveSearchTimer;
-
     private void RefreshFolderFilterOptions()
     {
         if (!_viewModel.HasOpenVault)
@@ -39,9 +36,6 @@ public sealed partial class MainWindow : Window
         {
             var folderItems = new List<string> { AllFoldersLabel };
             folderItems.AddRange(folders);
-            SearchFolderFilterCombo.ItemsSource = folderItems;
-            SearchFolderFilterCombo.SelectedIndex = FindFilterIndex(folderItems, _viewModel.SearchFolderFilter);
-
             GraphFolderFilterCombo.ItemsSource = folderItems;
             GraphFolderFilterCombo.SelectedIndex = FindFilterIndex(folderItems, _viewModel.GraphFolderFilter);
 
@@ -79,20 +73,6 @@ public sealed partial class MainWindow : Window
         return combo.SelectedItem is string value && !string.Equals(value, allLabel, StringComparison.Ordinal)
             ? value
             : string.Empty;
-    }
-
-    private async void OnSearchFolderFilterChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_isSyncingFilters)
-        {
-            return;
-        }
-
-        _viewModel.SearchFolderFilter = GetSelectedFilter(SearchFolderFilterCombo, AllFoldersLabel);
-        if (_viewModel.HasOpenVault && !string.IsNullOrWhiteSpace(_viewModel.SearchQuery))
-        {
-            await RunSearchFromUiAsync();
-        }
     }
 
     private async void OnGraphFolderFilterChanged(object sender, SelectionChangedEventArgs e)
@@ -138,119 +118,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnSearchBoxKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Enter)
-        {
-            _liveSearchTimer?.Stop();
-            await RunSearchFromUiAsync();
-        }
-    }
-
-    private void OnSearchInputTextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_liveSearchTimer is null)
-        {
-            _liveSearchTimer = DispatcherQueue.CreateTimer();
-            _liveSearchTimer.Interval = TimeSpan.FromMilliseconds(300);
-            _liveSearchTimer.IsRepeating = false;
-            _liveSearchTimer.Tick += async (_, _) => await RunLiveSearchAsync();
-        }
-
-        _liveSearchTimer.Stop();
-        _liveSearchTimer.Start();
-    }
-
-    private async Task RunLiveSearchAsync()
-    {
-        if (!_viewModel.HasOpenVault)
-        {
-            return;
-        }
-
-        var query = SearchInputBox.Text;
-        if (string.IsNullOrWhiteSpace(query) && string.IsNullOrWhiteSpace(_viewModel.SearchTagFilter))
-        {
-            _viewModel.ClearSearchResults();
-            return;
-        }
-
-        // 打到一半的正規表示式不必跳錯誤，等能解析了再搜尋。
-        if (SearchRegexToggle.IsChecked == true && !IsValidRegex(query))
-        {
-            return;
-        }
-
-        await RunSearchFromUiAsync(refreshFilters: false);
-    }
-
-    private static bool IsValidRegex(string pattern)
-    {
-        try
-        {
-            _ = new System.Text.RegularExpressions.Regex(pattern);
-            return true;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
-
-    private async void OnSearchMatchLineClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: SearchMatchLine match } button)
-        {
-            return;
-        }
-
-        DependencyObject? current = button;
-        while (current is not null and not ListViewItem)
-        {
-            current = VisualTreeHelper.GetParent(current);
-        }
-
-        if (current is ListViewItem container &&
-            SearchResultsList.ItemFromContainer(container) is SearchResultItem item)
-        {
-            await _viewModel.OpenNoteTabAsync(item.RelativePath, match.LineNumber);
-        }
-    }
-
-    private async void OnExecuteSearchClick(object sender, RoutedEventArgs e) => await RunSearchFromUiAsync();
-
-    private async Task RunSearchFromUiAsync(bool refreshFilters = true)
-    {
-        if (refreshFilters)
-        {
-            RefreshFolderFilterOptions();
-        }
-
-        _viewModel.SearchQuery = SearchInputBox.Text;
-        _viewModel.SearchUseRegex = SearchRegexToggle.IsChecked == true;
-        _viewModel.SearchCaseSensitive = SearchCaseToggle.IsChecked == true;
-        await _viewModel.ExecuteSearchAsync();
-    }
-
-    private async void OnClearTagFilterClick(object sender, RoutedEventArgs e)
-    {
-        _viewModel.SearchTagFilter = string.Empty;
-        await RunSearchFromUiAsync();
-    }
-
-    private async void OnSearchResultClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is SearchResultItem item)
-        {
-            var firstLine = item.Matches.FirstOrDefault()?.LineNumber;
-            await _viewModel.OpenNoteTabAsync(item.RelativePath, firstLine);
-        }
-    }
-
     private async void OnTagTreeItemInvoked(TreeView sender, TreeViewItemInvokedEventArgs args)
     {
         if (args.InvokedItem is TagNode node)
         {
+            SearchPanel.RefreshFolderOptions();
             await _viewModel.FilterByTagAsync(node.FullTag);
         }
     }
@@ -268,88 +140,6 @@ public sealed partial class MainWindow : Window
         if (sender is Button { Tag: string relPath })
         {
             await _viewModel.ToggleBookmarkAsync(relPath);
-        }
-    }
-
-    private async void OnBatchReplaceClick(object sender, RoutedEventArgs e)
-    {
-        if (!_viewModel.HasOpenVault)
-        {
-            return;
-        }
-
-        _viewModel.SearchQuery = SearchInputBox.Text;
-        _viewModel.ReplaceQuery = ReplaceInputBox.Text;
-        _viewModel.SearchUseRegex = SearchRegexToggle.IsChecked == true;
-        _viewModel.SearchCaseSensitive = SearchCaseToggle.IsChecked == true;
-
-        if (string.IsNullOrWhiteSpace(_viewModel.SearchQuery))
-        {
-            return;
-        }
-
-        try
-        {
-            var (fileCount, occurrenceCount) = await _viewModel.PreviewBatchReplaceAsync();
-            if (occurrenceCount == 0)
-            {
-                ReplaceStatusText.Text = "找不到符合的內容可取代。";
-                ReplaceStatusText.Visibility = Visibility.Visible;
-                return;
-            }
-
-            var dialog = new ContentDialog
-            {
-                Title = ResourceHelper.GetString("Dialog_BatchReplaceTitle", "確認全域批次取代"),
-                Content = $"將在 {fileCount} 篇筆記中把 {occurrenceCount} 處「{_viewModel.SearchQuery}」取代為「{_viewModel.ReplaceQuery}」。確定要執行嗎？",
-                PrimaryButtonText = ResourceHelper.GetString("Action_ReplaceAll", "全部取代"),
-                CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
-                DefaultButton = ContentDialogButton.Close,
-                XamlRoot = RootGrid.XamlRoot,
-            };
-
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            {
-                var result = await _viewModel.ExecuteBatchReplaceAsync();
-                ReplaceStatusText.Text = $"已完成：於 {result.ModifiedFileCount} 篇筆記中取代 {result.TotalReplacementCount} 處。";
-                ReplaceStatusText.Visibility = Visibility.Visible;
-            }
-        }
-        catch (Exception ex)
-        {
-            _viewModel.ErrorMessage = $"批次取代失敗：{ex.Message}";
-        }
-    }
-
-    private void OnOutlineItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is HeadingItem heading)
-        {
-            _viewModel.RequestScrollToLine(heading.LineNumber);
-        }
-    }
-
-    private async void OnBacklinkItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is BacklinkItem item)
-        {
-            await _viewModel.OpenNoteTabAsync(item.SourceRelativePath, item.LineNumber);
-        }
-    }
-
-    private async void OnLinkMentionClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: BacklinkItem mention })
-        {
-            await _viewModel.LinkUnlinkedMentionAsync(mention);
-        }
-    }
-
-    private async void OnOutgoingLinkClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is NoteLink link)
-        {
-            await _viewModel.OpenWikiLinkAsync(link.TargetName, link.HeadingAnchor);
         }
     }
 
@@ -377,7 +167,7 @@ public sealed partial class MainWindow : Window
         args.Handled = true;
         _viewModel.ActiveLeftPanel = LeftPanelKind.Search;
         _viewModel.IsLeftPaneOpen = true;
-        SearchInputBox.Focus(FocusState.Programmatic);
+        SearchPanel.FocusInput();
     }
 
     private async void OnSaveShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -389,7 +179,7 @@ public sealed partial class MainWindow : Window
     private async void OnNewNoteShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        await PromptCreateNoteAsync(GetDefaultNewNoteFolder());
+        await FileExplorer.CreateNoteAsync();
     }
 
     private async void OnCloseTabShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
@@ -454,16 +244,7 @@ public sealed partial class MainWindow : Window
     private async void OnRenameActiveNoteShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        if (_viewModel.ActiveTab is not { Kind: TabKind.Note, RelativePath: not null } tab)
-        {
-            return;
-        }
-
-        var node = _viewModel.FindTreeNode(tab.RelativePath);
-        if (node is not null)
-        {
-            await PromptRenameItemAsync(node);
-        }
+        await FileExplorer.RenameActiveNoteAsync();
     }
 
     private async void OnNavigateBackShortcut(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)

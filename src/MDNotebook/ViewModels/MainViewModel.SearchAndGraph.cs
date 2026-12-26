@@ -54,7 +54,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex) when (version == _searchVersion)
         {
-            ErrorMessage = $"搜尋語法錯誤：{ex.Message}";
+            ErrorMessage = $"搜尋語法錯誤：{ex.Message} 請修正正規表示式，或關閉 Regex 再搜尋。";
         }
         catch (Exception ex)
         {

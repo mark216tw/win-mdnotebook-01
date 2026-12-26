@@ -104,7 +104,7 @@
                     Style="{StaticResource ToolbarIconButtonStyle}"
                     AutomationProperties.Name="快速切換筆記"
                     ToolTipService.ToolTip="快速切換筆記 (Ctrl+O)">
-                    <FontIcon Glyph="&#xE721;" FontSize="14" />
+                    <FontIcon Glyph="&#xE8AB;" FontSize="14" />
                 </Button>
                 <Button
                     Click="OnCommandPaletteClick"
@@ -129,8 +129,13 @@
             Grid.Row="1"
             IsOpen="False"
             Severity="Error"
+            x:Uid="MW_ErrorBar"
             Title="發生錯誤"
-            Closed="OnErrorInfoBarClosed" />
+            Closed="OnErrorInfoBarClosed">
+            <InfoBar.ActionButton>
+                <Button x:Uid="MW_OpenLog" Content="開啟記錄檔" Click="OnOpenLogClick" AutomationProperties.Name="開啟記錄檔資料夾" />
+            </InfoBar.ActionButton>
+        </InfoBar>
 
         <!-- 主三欄工作區 -->
         <Grid Grid.Row="2">
@@ -182,9 +187,6 @@
                         <Button Click="OnManageTemplatesClick" Style="{StaticResource RibbonIconButtonStyle}" AutomationProperties.Name="範本管理" ToolTipService.ToolTip="管理筆記範本">
                             <FontIcon Glyph="&#xE8F1;" FontSize="16" />
                         </Button>
-                        <Button Click="OnOrphanAttachmentsClick" Style="{StaticResource RibbonIconButtonStyle}" AutomationProperties.Name="清理孤立附件" ToolTipService.ToolTip="掃描並清理未引用的附件">
-                            <FontIcon Glyph="&#xE74D;" FontSize="16" />
-                        </Button>
                     </StackPanel>
 
                     <StackPanel Grid.Row="1" Spacing="6" HorizontalAlignment="Center">
@@ -207,222 +209,10 @@
                 BorderThickness="0,0,1,0">
                 <Grid>
                     <!-- 檔案樹面板 -->
-                    <Grid x:Name="FilesPanel" Visibility="Visible">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <Border Padding="12,8" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="0,0,0,1">
-                            <Grid x:Name="FilesHeaderGrid" SizeChanged="OnFilesHeaderGridSizeChanged">
-                                <TextBlock
-                                    x:Name="FilesHeaderTitle"
-                                    x:Uid="MW_FilesHeader"
-                                    Text="檔案總管"
-                                    Style="{StaticResource SectionHeaderTextStyle}"
-                                    VerticalAlignment="Center"
-                                    HorizontalAlignment="Left"
-                                    TextWrapping="NoWrap" />
-                                <StackPanel
-                                    x:Name="FilesHeaderActions"
-                                    Orientation="Horizontal"
-                                    HorizontalAlignment="Right"
-                                    Spacing="2"
-                                    SizeChanged="OnFilesHeaderGridSizeChanged">
-                                    <Button Click="OnNewNoteClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="新增筆記" ToolTipService.ToolTip="新增筆記 (Ctrl+N)">
-                                        <FontIcon Glyph="&#xE710;" FontSize="13" />
-                                    </Button>
-                                    <Button Click="OnNewFolderClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="新增資料夾" ToolTipService.ToolTip="新增資料夾">
-                                        <FontIcon Glyph="&#xE8F4;" FontSize="13" />
-                                    </Button>
-                                    <Button Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="排序方式" ToolTipService.ToolTip="排序方式">
-                                        <FontIcon Glyph="&#xE8CB;" FontSize="13" />
-                                        <Button.Flyout>
-                                            <MenuFlyout>
-                                                <MenuFlyoutItem Text="名稱 (A → Z)" Click="OnSortNameAscClick" />
-                                                <MenuFlyoutItem Text="名稱 (Z → A)" Click="OnSortNameDescClick" />
-                                                <MenuFlyoutItem Text="修改時間 (新 → 舊)" Click="OnSortModifiedDescClick" />
-                                                <MenuFlyoutItem Text="修改時間 (舊 → 新)" Click="OnSortModifiedAscClick" />
-                                            </MenuFlyout>
-                                        </Button.Flyout>
-                                    </Button>
-                                    <Button x:Name="FileTreeMultiSelectButton" Click="OnToggleFileTreeMultiSelectClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="批次選取" ToolTipService.ToolTip="切換批次選取模式（多選移動或刪除）">
-                                        <FontIcon Glyph="&#xE762;" FontSize="13" />
-                                    </Button>
-                                    <Button Click="OnRefreshVaultClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="重新整理" ToolTipService.ToolTip="重新整理知識庫">
-                                        <FontIcon Glyph="&#xE72C;" FontSize="13" />
-                                    </Button>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-
-                        <TextBox
-                            x:Name="FileFilterBox"
-                            Grid.Row="1"
-                            Margin="8,6,8,2"
-                            x:Uid="MW_FileFilter" PlaceholderText="篩選檔案名稱…"
-                            TextChanged="OnFileFilterTextChanged"
-                            AutomationProperties.Name="篩選檔案名稱" />
-
-                        <TreeView
-                            x:Name="VaultTreeView"
-                            Grid.Row="2"
-                            Padding="4,6"
-                            SelectionMode="Single"
-                            CanDragItems="True"
-                            CanReorderItems="True"
-                            AllowDrop="True"
-                            DragItemsStarting="OnVaultTreeDragItemsStarting"
-                            DragItemsCompleted="OnVaultTreeDragItemsCompleted"
-                            ItemInvoked="OnVaultTreeItemInvoked"
-                            RightTapped="OnVaultTreeRightTapped">
-                            <TreeView.ItemTemplate>
-                                <DataTemplate x:DataType="vm:FileTreeNodeViewModel">
-                                    <TreeViewItem
-                                        Style="{StaticResource VaultTreeViewItemStyle}"
-                                        ItemsSource="{x:Bind Children}"
-                                        IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}"
-                                        Visibility="{x:Bind IsVisible, Mode=OneWay}"
-                                        RightTapped="OnTreeItemRightTapped">
-                                        <StackPanel Orientation="Horizontal" Spacing="8" Padding="0,3">
-                                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" Foreground="{ThemeResource AppTextSecondaryBrush}" />
-                                            <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyTextStyle}" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                    </TreeViewItem>
-                                </DataTemplate>
-                            </TreeView.ItemTemplate>
-                        </TreeView>
-                    </Grid>
+                    <controls:FileExplorerView x:Name="FileExplorer" />
 
                     <!-- 全文搜尋與批次取代面板 -->
-                    <Grid x:Name="SearchPanel" Visibility="Collapsed" Padding="12,8">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <TextBlock Grid.Row="0" x:Uid="MW_SearchHeader" Text="全域搜尋與取代" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,0,0,8" />
-
-                        <Grid Grid.Row="1" ColumnSpacing="4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox
-                                x:Name="SearchInputBox"
-                                x:Uid="MW_SearchPlaceholder" PlaceholderText="搜尋筆記內容…"
-                                TextChanged="OnSearchInputTextChanged"
-                                KeyDown="OnSearchBoxKeyDown"
-                                AutomationProperties.Name="搜尋關鍵字" />
-                            <Button
-                                Grid.Column="1"
-                                Click="OnExecuteSearchClick"
-                                Style="{StaticResource ToolbarIconButtonStyle}"
-                                AutomationProperties.Name="執行搜尋"
-                                ToolTipService.ToolTip="執行搜尋">
-                                <FontIcon Glyph="&#xE721;" FontSize="14" />
-                            </Button>
-                        </Grid>
-
-                        <Grid Grid.Row="2" ColumnSpacing="4" Margin="0,6,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBox
-                                x:Name="ReplaceInputBox"
-                                x:Uid="MW_ReplacePlaceholder" PlaceholderText="取代為…"
-                                AutomationProperties.Name="取代文字" />
-                            <Button
-                                Grid.Column="1"
-                                Click="OnBatchReplaceClick"
-                                x:Uid="MW_ReplaceButton" Content="取代"
-                                FontSize="12"
-                                Padding="10,4"
-                                AutomationProperties.Name="全域批次取代"
-                                ToolTipService.ToolTip="跨多篇筆記批次取代符合項目" />
-                        </Grid>
-
-                        <StackPanel Grid.Row="3" Spacing="4" Margin="0,8,0,8">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <ToggleButton x:Name="SearchRegexToggle" Content="Regex" FontSize="11" Padding="8,2" Click="OnExecuteSearchClick" AutomationProperties.Name="正規表示式" />
-                                <ToggleButton x:Name="SearchCaseToggle" Content="Aa" FontSize="11" Padding="8,2" Click="OnExecuteSearchClick" AutomationProperties.Name="區分大小寫" />
-                                <Button x:Name="ClearTagFilterButton" Visibility="Collapsed" FontSize="11" Padding="8,2" Click="OnClearTagFilterClick" AutomationProperties.Name="清除標籤篩選" />
-                            </StackPanel>
-                            <ComboBox
-                                x:Name="SearchFolderFilterCombo"
-                                PlaceholderText="所有資料夾"
-                                FontSize="11"
-                                SelectionChanged="OnSearchFolderFilterChanged"
-                                AutomationProperties.Name="依資料夾篩選搜尋結果" />
-                            <TextBlock x:Name="ReplaceStatusText" Visibility="Collapsed" Style="{StaticResource MutedCaptionTextStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-
-                        <TextBlock
-                            x:Name="SearchResultSummaryText"
-                            Grid.Row="4"
-                            Style="{StaticResource MutedCaptionTextStyle}"
-                            Margin="0,0,0,4"
-                            TextWrapping="Wrap" />
-
-                        <ListView
-                            x:Name="SearchResultsList"
-                            Grid.Row="5"
-                            IsItemClickEnabled="True"
-                            ItemClick="OnSearchResultClick">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="models:SearchResultItem">
-                                    <Border
-                                        Padding="8"
-                                        Margin="0,2"
-                                        CornerRadius="6"
-                                        Background="{ThemeResource AppCardBackgroundBrush}"
-                                        BorderBrush="{ThemeResource AppBorderBrush}"
-                                        BorderThickness="1">
-                                        <StackPanel Spacing="4">
-                                            <TextBlock Text="{x:Bind NoteName}" FontWeight="SemiBold" FontSize="13" Foreground="{ThemeResource AppTextPrimaryBrush}" />
-                                            <TextBlock Text="{x:Bind RelativePath}" Style="{StaticResource MutedCaptionTextStyle}" TextTrimming="CharacterEllipsis" />
-                                            <ItemsControl ItemsSource="{x:Bind Matches}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="models:SearchMatchLine">
-                                                        <Button
-                                                            Click="OnSearchMatchLineClick"
-                                                            Tag="{x:Bind}"
-                                                            HorizontalAlignment="Stretch"
-                                                            HorizontalContentAlignment="Left"
-                                                            Background="Transparent"
-                                                            BorderThickness="0"
-                                                            Padding="2,1"
-                                                            MinHeight="0"
-                                                            AutomationProperties.Name="{x:Bind LineText}"
-                                                            ToolTipService.ToolTip="跳到這一行">
-                                                            <TextBlock
-                                                                TextWrapping="Wrap"
-                                                                MaxLines="2"
-                                                                TextTrimming="CharacterEllipsis"
-                                                                FontSize="11"
-                                                                Foreground="{ThemeResource AppTextMutedBrush}">
-                                                                <Run Text="{x:Bind LineNumber}" Foreground="{ThemeResource AppAccentBrush}" />
-                                                                <Run Text="  " />
-                                                                <Run Text="{x:Bind BeforeText}" />
-                                                                <Run Text="{x:Bind MatchText}" Foreground="{ThemeResource AppAccentBrush}" FontWeight="SemiBold" />
-                                                                <Run Text="{x:Bind AfterText}" />
-                                                            </TextBlock>
-                                                        </Button>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                    </Grid>
+                    <controls:SearchPanelView x:Name="SearchPanel" Visibility="Collapsed" />
 
                     <!-- 標籤面板 -->
                     <Grid x:Name="TagsPanel" Visibility="Collapsed">
@@ -718,121 +508,7 @@
                 Background="{ThemeResource AppSidebarBackgroundBrush}"
                 BorderBrush="{ThemeResource AppBorderBrush}"
                 BorderThickness="1,0,0,0">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-
-                    <Border Grid.Row="0" Padding="8,6" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="0,0,0,1">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <Button x:Name="RightOutlineButton" Click="OnShowOutlineClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="文件大綱" ToolTipService.ToolTip="文件大綱">
-                                <FontIcon Glyph="&#xE8FD;" FontSize="14" />
-                            </Button>
-                            <Button x:Name="RightBacklinksButton" Click="OnShowBacklinksClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="反向連結" ToolTipService.ToolTip="反向連結與未連結提及">
-                                <FontIcon Glyph="&#xE72B;" FontSize="14" />
-                            </Button>
-                            <Button x:Name="RightOutgoingButton" Click="OnShowOutgoingClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="出向連結" ToolTipService.ToolTip="出向連結">
-                                <FontIcon Glyph="&#xE72A;" FontSize="14" />
-                            </Button>
-                            <Button x:Name="RightLocalGraphButton" Click="OnShowLocalGraphClick" Style="{StaticResource ToolbarIconButtonStyle}" AutomationProperties.Name="局部圖譜" ToolTipService.ToolTip="局部關聯圖譜">
-                                <FontIcon Glyph="&#xE9D2;" FontSize="14" />
-                            </Button>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- 大綱面板 -->
-                    <Grid x:Name="OutlinePanel" Grid.Row="1" Visibility="Visible" Padding="10,8">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <TextBlock x:Uid="MW_Outline" Text="大綱" Style="{StaticResource SectionHeaderTextStyle}" Margin="2,0,0,8" />
-                        <ListView x:Name="OutlineListView" Grid.Row="1" IsItemClickEnabled="True" ItemClick="OnOutlineItemClick">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="models:HeadingItem">
-                                    <TextBlock
-                                        Text="{x:Bind Text}"
-                                        Style="{StaticResource BodyTextStyle}"
-                                        Padding="{x:Bind helpers:UiFormatHelper.HeadingPadding(Level)}"
-                                        FontWeight="{x:Bind helpers:UiFormatHelper.HeadingFontWeight(Level)}"
-                                        Opacity="{x:Bind helpers:UiFormatHelper.HeadingOpacity(Level)}"
-                                        TextTrimming="CharacterEllipsis" />
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                        <TextBlock x:Name="OutlineEmptyText" Grid.Row="1" x:Uid="MW_NoOutline" Text="此筆記尚無標題大綱" Style="{StaticResource MutedCaptionTextStyle}" Margin="4,8" />
-                    </Grid>
-
-                    <!-- 反向連結面板 -->
-                    <ScrollViewer x:Name="BacklinksPanel" Grid.Row="1" Visibility="Collapsed" Padding="10,8">
-                        <StackPanel Spacing="12">
-                            <TextBlock x:Uid="MW_Backlinks" Text="反向連結" Style="{StaticResource SectionHeaderTextStyle}" />
-                            <ListView x:Name="BacklinksListView" IsItemClickEnabled="True" ItemClick="OnBacklinkItemClick">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="models:BacklinkItem">
-                                        <Border Padding="8" Margin="0,2" CornerRadius="6" Background="{ThemeResource AppCardBackgroundBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1">
-                                            <StackPanel Spacing="4">
-                                                <TextBlock Text="{x:Bind SourceNoteName}" FontWeight="SemiBold" FontSize="13" Foreground="{ThemeResource AppTextPrimaryBrush}" />
-                                                <TextBlock Text="{x:Bind ContextSnippet}" Style="{StaticResource MutedCaptionTextStyle}" TextWrapping="Wrap" MaxLines="3" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
-                            <TextBlock x:Name="BacklinksEmptyText" x:Uid="MW_NoBacklinks" Text="尚無其他筆記連結至此" Style="{StaticResource MutedCaptionTextStyle}" />
-
-                            <TextBlock x:Uid="MW_UnlinkedMentions" Text="未連結提及" Style="{StaticResource SectionHeaderTextStyle}" Margin="0,8,0,0" />
-                            <ListView x:Name="UnlinkedListView" SelectionMode="None">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="models:BacklinkItem">
-                                        <Border Padding="8" Margin="0,2" CornerRadius="6" Background="{ThemeResource AppCardBackgroundBrush}" BorderBrush="{ThemeResource AppBorderBrush}" BorderThickness="1">
-                                            <StackPanel Spacing="6">
-                                                <Grid>
-                                                    <TextBlock Text="{x:Bind SourceNoteName}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
-                                                    <Button
-                                                        HorizontalAlignment="Right"
-                                                        Content="轉為連結"
-                                                        FontSize="11"
-                                                        Padding="8,2"
-                                                        Tag="{x:Bind}"
-                                                        Click="OnLinkMentionClick"
-                                                        AutomationProperties.Name="轉為雙向連結" />
-                                                </Grid>
-                                                <TextBlock Text="{x:Bind ContextSnippet}" Style="{StaticResource MutedCaptionTextStyle}" TextWrapping="Wrap" MaxLines="2" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
-                            </ListView>
-                        </StackPanel>
-                    </ScrollViewer>
-
-                    <!-- 出向連結面板 -->
-                    <Grid x:Name="OutgoingPanel" Grid.Row="1" Visibility="Collapsed" Padding="10,8">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-                        <TextBlock x:Uid="MW_Outgoing" Text="出向連結" Style="{StaticResource SectionHeaderTextStyle}" Margin="2,0,0,8" />
-                        <ListView x:Name="OutgoingListView" Grid.Row="1" IsItemClickEnabled="True" ItemClick="OnOutgoingLinkClick">
-                            <ListView.ItemTemplate>
-                                <DataTemplate x:DataType="models:NoteLink">
-                                    <StackPanel Padding="4,4">
-                                        <TextBlock Text="{x:Bind TargetName}" Style="{StaticResource BodyTextStyle}" />
-                                        <TextBlock Text="{x:Bind ContextSnippet}" Style="{StaticResource MutedCaptionTextStyle}" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                        </ListView>
-                        <TextBlock x:Name="OutgoingEmptyText" Grid.Row="1" x:Uid="MW_NoOutgoing" Text="此筆記尚無出向連結" Style="{StaticResource MutedCaptionTextStyle}" Margin="4,8" />
-                    </Grid>
-
-                    <!-- 局部圖譜面板 -->
-                    <Grid x:Name="LocalGraphPanel" Grid.Row="1" Visibility="Collapsed">
-                        <controls:GraphViewControl x:Name="LocalGraphView" />
-                    </Grid>
-                </Grid>
+                <controls:InspectorView x:Name="Inspector" />
             </Border>
         </Grid>
 

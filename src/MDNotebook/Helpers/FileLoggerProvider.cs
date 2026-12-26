@@ -1,4 +1,5 @@
 using System.Text;
+using Com.MdNotebook.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Com.MdNotebook.App.Helpers;
@@ -15,6 +16,15 @@ public sealed class FileLoggerProvider : ILoggerProvider
     public FileLoggerProvider(string directory)
     {
         _directory = directory;
+
+        try
+        {
+            LogRetention.Purge(directory, DateTime.Now);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 清不掉舊記錄不影響啟動。
+        }
     }
 
     public ILogger CreateLogger(string categoryName) => new FileLogger(_directory, categoryName, _writeLock);

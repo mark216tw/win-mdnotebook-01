@@ -22,11 +22,13 @@ public sealed partial class SettingsPage : UserControl
     private bool _isRefreshingTemplateCombos;
 
     public event EventHandler? EditorSettingsChanged;
+    public event EventHandler? OrphanCleanupRequested;
 
     public SettingsPage()
     {
         InitializeComponent();
         LoadVersionInfo();
+        LoadLicense();
         BuildThemeSwatches();
     }
 
@@ -66,6 +68,21 @@ public sealed partial class SettingsPage : UserControl
             _isBinding = false;
         }
     }
+
+    private void LoadLicense()
+    {
+        try
+        {
+            LicenseText.Text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "LICENSE.txt"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LicenseText.Text = "MIT License · Copyright (c) 2026 mark216tw";
+        }
+    }
+
+    private void OnCleanOrphansClick(object sender, RoutedEventArgs e) =>
+        OrphanCleanupRequested?.Invoke(this, EventArgs.Empty);
 
     private void LoadVersionInfo()
     {

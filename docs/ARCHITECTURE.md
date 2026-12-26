@@ -339,7 +339,8 @@ flowchart LR
 | HTML 注入 | 閱讀模式輸出經 HTML Sanitizer 清理 |
 | Mermaid | 使用 `securityLevel: 'strict'` |
 | 網路 | 前端資源全部內嵌，不載入外部 CDN |
-| 日誌 | 不記錄筆記內容與敏感資訊；Release 不輸出主控台日誌 |
+| 日誌 | 不記錄筆記內容與敏感資訊；Release 不輸出主控台日誌；保留 14 天 |
+| 當機復原 | 未處理例外時將未儲存內容另存至 `recovery/`，不覆蓋原筆記 |
 | 機密 | 專案不含任何 API Key、密碼或憑證 |
 
 ---

@@ -7,6 +7,14 @@ public static class WindowBoundsHelper
     public const int MinWidth = 960;
     public const int MinHeight = 640;
 
+    /// <summary>拖拉縮小的下限（有效像素，依螢幕縮放換算）。</summary>
+    public const int ResizeMinWidth = 800;
+    public const int ResizeMinHeight = 560;
+
+    /// <summary>換算成實體像素，且不超過螢幕工作區。</summary>
+    public static int ScaledMinimum(int effective, double scale, int workAreaSize) =>
+        Math.Min((int)Math.Round(effective * scale), workAreaSize);
+
     public static RectInt EnsureVisibleBounds(
         RectInt desired,
         IReadOnlyList<RectInt> workAreas,

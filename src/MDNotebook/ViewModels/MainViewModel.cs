@@ -218,6 +218,15 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Set by the view: delivers edits still debounced inside the web editors.</summary>
     public Func<Task>? FlushEditorsAsync { get; set; }
 
+    /// <summary>記錄例外並顯示含下一步的錯誤訊息。</summary>
+    public void ReportError(string action, Exception exception)
+    {
+        LogError(action, exception);
+        ErrorMessage = ErrorMessageFormatter.Describe(action, exception);
+    }
+
+    public void LogError(string action, Exception exception) => _logger.LogError(exception, "{Action}失敗", action);
+
     public Task FlushPendingEditsAsync() => FlushEditorsAsync?.Invoke() ?? Task.CompletedTask;
 
     private async Task SaveDirtyTabsAsync()
@@ -259,8 +268,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "切換知識庫前儲存失敗");
-            ErrorMessage = $"切換知識庫前儲存失敗：{ex.Message}";
+            ReportError("切換知識庫前儲存", ex);
             return;
         }
 
@@ -324,8 +332,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "開啟知識庫失敗：{Path}", vaultPath);
-            ErrorMessage = $"開啟知識庫失敗：{ex.Message}";
+            _logger.LogInformation("開啟失敗的知識庫：{Path}", vaultPath);
+            ReportError("開啟知識庫", ex);
         }
         finally
         {
@@ -450,8 +458,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "套用檔案變更失敗");
-            ErrorMessage = $"重新整理知識庫失敗：{ex.Message}";
+            ReportError("重新整理知識庫", ex);
         }
     }
 
@@ -478,8 +485,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "重新整理知識庫失敗");
-            ErrorMessage = $"重新整理知識庫失敗：{ex.Message}";
+            ReportError("重新整理知識庫", ex);
         }
     }
 
@@ -573,7 +579,7 @@ public sealed partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "套用圖譜篩選失敗");
-            ErrorMessage = $"套用圖譜篩選失敗：{ex.Message}";
+            ReportError("套用圖譜篩選", ex);
         }
     }
 

@@ -7,6 +7,7 @@ using Com.MdNotebook.App.Services;
 using Com.MdNotebook.App.ViewModels;
 using Com.MdNotebook.App.Views.Controls;
 using Com.MdNotebook.Core.Models;
+using Com.MdNotebook.Core.Services;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -24,6 +25,7 @@ public sealed partial class MainWindow : Window
     private readonly MainViewModel _viewModel;
     private readonly WindowStateService _windowStateService;
     private readonly ThemeService _themeService;
+    private readonly CrashRecoveryService _recoveryService;
     private readonly Dictionary<WorkspaceTabViewModel, PropertyChangedEventHandler> _tabPropertyHandlers = [];
     private readonly Dictionary<string, Func<Task>> _paletteCommands = [];
     private AppWindow? _appWindow;
@@ -41,12 +43,8 @@ public sealed partial class MainWindow : Window
     private double _resizeStartWidth;
     private bool _paletteIsNotesMode;
     private bool _isSyncingFilters;
-    private bool _isFileTreeMultiSelect;
-    private int _treeRevealVersion;
-    private double _filesHeaderTitleWidth;
     private List<PaletteItemViewModel> _paletteItems = [];
     private const double MinSidePaneWidth = 180;
-    private int _cursorLine;
     private const double MaxSidePaneWidth = 560;
     private static string AllFoldersLabel => ResourceHelper.GetString("Filter_AllFolders", "（所有資料夾）");
     private static string AllTagsLabel => ResourceHelper.GetString("Filter_AllTags", "（所有標籤）");
@@ -54,11 +52,13 @@ public sealed partial class MainWindow : Window
     public MainWindow(
         MainViewModel viewModel,
         WindowStateService windowStateService,
-        ThemeService themeService)
+        ThemeService themeService,
+        CrashRecoveryService recoveryService)
     {
         _viewModel = viewModel;
         _windowStateService = windowStateService;
         _themeService = themeService;
+        _recoveryService = recoveryService;
 
         InitializeComponent();
         Title = ResourceHelper.GetString("AppDisplayName", "MD筆記");
@@ -70,6 +70,11 @@ public sealed partial class MainWindow : Window
         _appWindow.Closing += OnAppWindowClosing;
         _windowStateService.RestoreWindowState(this);
         _themeService.AttachRoot(RootGrid, _appWindow);
+
+        FileExplorer.Initialize(_viewModel);
+        SearchPanel.Initialize(_viewModel);
+        Inspector.Initialize(_viewModel);
+        Inspector.LocalGraphRequested += (_, _) => SyncGraphs();
 
         // 側欄要在第一次繪製前就定位；等知識庫載入完才套用，畫面會跳動一次。
         var windowState = _viewModel.SettingsService.Current.WindowState;
@@ -120,6 +125,11 @@ public sealed partial class MainWindow : Window
     {
         RootGrid.Loaded -= OnRootLoaded;
 
+        if (_appWindow is not null)
+        {
+            WindowMinSizeService.Attach(RootGrid, _appWindow);
+        }
+
         // 主題與閱讀行寬要在第一篇文件顯示前送進編輯器，否則顯示後會重新排版。
         SyncThemeToWebViews();
 
@@ -127,33 +137,22 @@ public sealed partial class MainWindow : Window
 
         SyncPaneVisibility();
         SyncVaultVisibility();
-        SyncInspectorEmptyStates();
+        SyncEmptyStates();
+
+        await ShowCrashRecoveryNoticeAsync();
     }
 
     private void BindCollectionsAndEvents()
     {
-        VaultTreeView.ItemsSource = _viewModel.FileTree;
-        SearchResultsList.ItemsSource = _viewModel.SearchResults;
         TagsTreeView.ItemsSource = _viewModel.TagTree;
-        OutlineListView.ItemsSource = _viewModel.OutlineHeadings;
-        BacklinksListView.ItemsSource = _viewModel.Backlinks;
-        UnlinkedListView.ItemsSource = _viewModel.UnlinkedMentions;
-        OutgoingListView.ItemsSource = _viewModel.OutgoingLinks;
         RecentVaultsList.ItemsSource = _viewModel.RecentVaults;
         BookmarksListView.ItemsSource = _viewModel.Bookmarks;
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.Tabs.CollectionChanged += OnTabsCollectionChanged;
-        _viewModel.OutlineHeadings.CollectionChanged += (_, _) =>
-        {
-            SyncInspectorEmptyStates();
-            SyncOutlineHighlight();
-        };
-        _viewModel.Backlinks.CollectionChanged += (_, _) => SyncInspectorEmptyStates();
-        _viewModel.OutgoingLinks.CollectionChanged += (_, _) => SyncInspectorEmptyStates();
         _viewModel.Bookmarks.CollectionChanged += (_, _) =>
         {
-            SyncInspectorEmptyStates();
+            SyncEmptyStates();
             SyncBookmarkIcons();
         };
         _viewModel.RecentVaults.CollectionChanged += (_, _) =>
@@ -211,8 +210,7 @@ public sealed partial class MainWindow : Window
         EditorView.CursorStatsChanged += (_, stats) =>
         {
             _viewModel.UpdateCursorStatus(stats);
-            _cursorLine = stats.Line;
-            SyncOutlineHighlight();
+            Inspector.SetCursorLine(stats.Line);
         };
         EditorView.FolderSegmentClicked += async (_, folderPath) => await NavigateToFolderInTreeAsync(folderPath);
         EditorView.RevealInExplorerRequested += (_, _) => RevealPathInExplorer(_viewModel.ActiveTab?.RelativePath);
@@ -253,7 +251,7 @@ public sealed partial class MainWindow : Window
         SecondaryEditorView.CopyPathRequested += (_, _) => CopyNotePath(_viewModel.SecondaryTab?.RelativePath, fullPath: true);
 
         GlobalGraphView.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
-        LocalGraphView.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
+        Inspector.LocalGraph.NodeClicked += async (_, node) => await HandleGraphNodeClickAsync(node.RelativePath, node.Label);
     }
 
     private void OnEditorContentChanged(MarkdownEditorView source, string? docId, string content)
@@ -296,7 +294,7 @@ public sealed partial class MainWindow : Window
                 StatusRefreshText.Visibility = _viewModel.IsRefreshing ? Visibility.Visible : Visibility.Collapsed;
                 if (!_viewModel.IsRefreshing)
                 {
-                    SyncVaultTreeSelectionToActiveTab();
+                    FileExplorer.SyncSelectionToActiveTab();
                 }
 
                 break;
@@ -313,10 +311,6 @@ public sealed partial class MainWindow : Window
                 StatusCursorText.Text = _viewModel.StatusCursorText;
                 break;
 
-            case nameof(MainViewModel.SearchResultSummary):
-                SearchResultSummaryText.Text = _viewModel.SearchResultSummary;
-                break;
-
             case nameof(MainViewModel.ErrorMessage):
                 ErrorInfoBar.Message = _viewModel.ErrorMessage ?? string.Empty;
                 ErrorInfoBar.IsOpen = !string.IsNullOrWhiteSpace(_viewModel.ErrorMessage);
@@ -330,7 +324,7 @@ public sealed partial class MainWindow : Window
 
             case nameof(MainViewModel.ActiveRightPanel):
                 SyncPaneVisibility();
-                RefreshInspectorsForPanelAsync(_viewModel.ActiveRightPanel);
+                Inspector.RefreshPanelAsync();
                 break;
 
             case nameof(MainViewModel.ActiveTab):
@@ -358,20 +352,7 @@ public sealed partial class MainWindow : Window
 
             case nameof(MainViewModel.StatusModeText):
                 StatusModeText.Text = _viewModel.StatusModeText;
-                SyncOutlineHighlight();
-                break;
-
-            case nameof(MainViewModel.SearchTagFilter):
-                if (string.IsNullOrWhiteSpace(_viewModel.SearchTagFilter))
-                {
-                    ClearTagFilterButton.Visibility = Visibility.Collapsed;
-                }
-                else
-                {
-                    ClearTagFilterButton.Content = $"#{_viewModel.SearchTagFilter} ×";
-                    ClearTagFilterButton.Visibility = Visibility.Visible;
-                }
-
+                Inspector.SyncOutlineHighlight();
                 break;
         }
     }
@@ -500,6 +481,7 @@ public sealed partial class MainWindow : Window
             {
                 _settingsView = new Views.Pages.SettingsPage();
                 _settingsView.EditorSettingsChanged += (_, _) => SyncThemeToWebViews();
+                _settingsView.OrphanCleanupRequested += async (_, _) => await ShowOrphanAttachmentsDialogAsync();
                 TabContentGrid.Children.Add(_settingsView);
             }
 
@@ -543,7 +525,7 @@ public sealed partial class MainWindow : Window
             EditorView.SetFilePath(null, null, null);
         }
 
-        SyncVaultTreeSelectionToActiveTab();
+        FileExplorer.SyncSelectionToActiveTab();
         SyncActiveFilePathStatus();
     }
 
@@ -664,7 +646,7 @@ public sealed partial class MainWindow : Window
 
         if (!string.IsNullOrEmpty(relativePath))
         {
-            await RevealActiveNoteInTreeAsync(relativePath);
+            await FileExplorer.RevealAsync(relativePath);
         }
     }
 
@@ -711,7 +693,7 @@ public sealed partial class MainWindow : Window
         EditorView.ApplyTheme(tokens, isDark, _viewModel.SettingsService.Current);
         SecondaryEditorView.ApplyTheme(tokens, isDark, _viewModel.SettingsService.Current);
         GlobalGraphView.ApplyTheme(tokens, isDark);
-        LocalGraphView.ApplyTheme(tokens, isDark);
+        Inspector.LocalGraph.ApplyTheme(tokens, isDark);
     }
 
     private void SyncGraphs()
@@ -729,7 +711,7 @@ public sealed partial class MainWindow : Window
 
         if (centerChanged || !ReferenceEquals(_renderedLocalGraph, _viewModel.LocalGraphData))
         {
-            LocalGraphView.RenderGraph(_viewModel.LocalGraphData, center);
+            Inspector.LocalGraph.RenderGraph(_viewModel.LocalGraphData, center);
             _renderedLocalGraph = _viewModel.LocalGraphData;
         }
 
@@ -767,21 +749,12 @@ public sealed partial class MainWindow : Window
         RightPaneSplitter.Visibility = _viewModel.IsRightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         RightSplitterColumn.Width = _viewModel.IsRightPaneOpen ? new GridLength(5) : new GridLength(0);
 
-        FilesPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Files ? Visibility.Visible : Visibility.Collapsed;
+        FileExplorer.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Files ? Visibility.Visible : Visibility.Collapsed;
         SearchPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Search ? Visibility.Visible : Visibility.Collapsed;
         TagsPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Tags ? Visibility.Visible : Visibility.Collapsed;
         BookmarksPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Bookmarks ? Visibility.Visible : Visibility.Collapsed;
 
-        OutlinePanel.Visibility = _viewModel.ActiveRightPanel == RightPanelKind.Outline ? Visibility.Visible : Visibility.Collapsed;
-        BacklinksPanel.Visibility = _viewModel.ActiveRightPanel == RightPanelKind.Backlinks ? Visibility.Visible : Visibility.Collapsed;
-        OutgoingPanel.Visibility = _viewModel.ActiveRightPanel == RightPanelKind.OutgoingLinks ? Visibility.Visible : Visibility.Collapsed;
-        LocalGraphPanel.Visibility = _viewModel.ActiveRightPanel == RightPanelKind.LocalGraph ? Visibility.Visible : Visibility.Collapsed;
-
-        if (_viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.LocalGraph)
-        {
-            _ = LocalGraphView.EnsureInitializedAsync();
-        }
-
+        Inspector.SyncPanel();
         SyncPanelButtonHighlights();
     }
 
@@ -797,48 +770,11 @@ public sealed partial class MainWindow : Window
         RibbonTagsButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Tags ? ribbonActive : ribbonNormal;
         RibbonBookmarksButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Bookmarks ? ribbonActive : ribbonNormal;
 
-        RightOutlineButton.Style = _viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.Outline ? toolbarActive : toolbarNormal;
-        RightBacklinksButton.Style = _viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.Backlinks ? toolbarActive : toolbarNormal;
-        RightOutgoingButton.Style = _viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.OutgoingLinks ? toolbarActive : toolbarNormal;
-        RightLocalGraphButton.Style = _viewModel.IsRightPaneOpen && _viewModel.ActiveRightPanel == RightPanelKind.LocalGraph ? toolbarActive : toolbarNormal;
-        FileTreeMultiSelectButton.Style = _isFileTreeMultiSelect ? toolbarActive : toolbarNormal;
     }
 
-    private async void RefreshInspectorsForPanelAsync(RightPanelKind panel)
+    private void SyncEmptyStates()
     {
-        if (!_viewModel.IsRightPaneOpen || _viewModel.ActiveTab is not { Kind: TabKind.Note })
-        {
-            return;
-        }
-
-        try
-        {
-            switch (panel)
-            {
-                case RightPanelKind.Backlinks:
-                    await _viewModel.RefreshActiveNoteInspectorsAsync(
-                        includeUnlinkedMentions: true,
-                        includeLocalGraph: false);
-                    break;
-
-                case RightPanelKind.LocalGraph:
-                    await _viewModel.RefreshActiveNoteInspectorsAsync(
-                        includeUnlinkedMentions: false,
-                        includeLocalGraph: true);
-                    break;
-            }
-        }
-        catch (Exception ex)
-        {
-            _viewModel.ErrorMessage = $"更新面板失敗：{ex.Message}";
-        }
-    }
-
-    private void SyncInspectorEmptyStates()
-    {
-        OutlineEmptyText.Visibility = _viewModel.OutlineHeadings.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        BacklinksEmptyText.Visibility = _viewModel.Backlinks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        OutgoingEmptyText.Visibility = _viewModel.OutgoingLinks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Inspector.SyncEmptyStates();
         BookmarksEmptyText.Visibility = _viewModel.Bookmarks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -861,7 +797,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            _viewModel.ErrorMessage = $"儲存貼上圖片失敗：{ex.Message}";
+            _viewModel.ReportError("儲存貼上圖片", ex);
         }
     }
 
@@ -912,7 +848,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            _viewModel.ErrorMessage = $"插入圖片失敗：{ex.Message}";
+            _viewModel.ReportError("插入圖片", ex);
         }
     }
 
@@ -924,31 +860,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            _viewModel.ErrorMessage = $"讀取圖片清單失敗：{ex.Message}";
-        }
-    }
-
-    private void SyncOutlineHighlight()
-    {
-        var index = -1;
-        if (_viewModel.ActiveTab is { Kind: TabKind.Note, ViewMode: not EditorViewMode.Reading })
-        {
-            for (var i = 0; i < _viewModel.OutlineHeadings.Count; i++)
-            {
-                if (_viewModel.OutlineHeadings[i].LineNumber <= _cursorLine)
-                {
-                    index = i;
-                }
-            }
-        }
-
-        if (OutlineListView.SelectedIndex != index && index < OutlineListView.Items.Count)
-        {
-            OutlineListView.SelectedIndex = index;
-            if (index >= 0)
-            {
-                OutlineListView.ScrollIntoView(OutlineListView.SelectedItem);
-            }
+            _viewModel.ReportError("讀取圖片清單", ex);
         }
     }
 
@@ -1040,7 +952,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             // Keep the window open so unsaved text is not lost.
-            _viewModel.ErrorMessage = $"關閉前儲存失敗：{ex.Message}";
+            _viewModel.ReportError("關閉前儲存", ex);
         }
         finally
         {
@@ -1058,7 +970,7 @@ public sealed partial class MainWindow : Window
         EditorView.Cleanup();
         SecondaryEditorView.Cleanup();
         GlobalGraphView.Cleanup();
-        LocalGraphView.Cleanup();
+        Inspector.LocalGraph.Cleanup();
     }
 
     // --- Event Handlers: Navigation & Panes ---
@@ -1106,42 +1018,6 @@ public sealed partial class MainWindow : Window
         LeftPaneSplitter.ReleasePointerCapture(e.Pointer);
         _ = _viewModel.SettingsService.SaveAsync();
         e.Handled = true;
-    }
-
-    private void OnFilesHeaderGridSizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        UpdateFilesHeaderTitleVisibility();
-    }
-
-    private void UpdateFilesHeaderTitleVisibility()
-    {
-        const double minSpacing = 8;
-        var availableWidth = FilesHeaderGrid.ActualWidth;
-        if (availableWidth <= 0)
-        {
-            return;
-        }
-
-        if (FilesHeaderTitle.Visibility == Visibility.Visible && FilesHeaderTitle.DesiredSize.Width > 0)
-        {
-            _filesHeaderTitleWidth = FilesHeaderTitle.DesiredSize.Width;
-        }
-        else if (_filesHeaderTitleWidth <= 0)
-        {
-            FilesHeaderTitle.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            if (FilesHeaderTitle.DesiredSize.Width > 0)
-            {
-                _filesHeaderTitleWidth = FilesHeaderTitle.DesiredSize.Width;
-            }
-        }
-
-        var actionsWidth = FilesHeaderActions.ActualWidth > 0
-            ? FilesHeaderActions.ActualWidth
-            : FilesHeaderActions.DesiredSize.Width;
-
-        var shouldHide = _filesHeaderTitleWidth > 0
-            && availableWidth < _filesHeaderTitleWidth + minSpacing + actionsWidth;
-        FilesHeaderTitle.Visibility = shouldHide ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnRightPaneSplitterPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -1201,7 +1077,7 @@ public sealed partial class MainWindow : Window
     {
         _viewModel.ActiveLeftPanel = LeftPanelKind.Search;
         _viewModel.IsLeftPaneOpen = true;
-        SearchInputBox.Focus(FocusState.Programmatic);
+        SearchPanel.FocusInput();
     }
 
     private void OnShowTagsPaneClick(object sender, RoutedEventArgs e)
@@ -1241,21 +1117,74 @@ public sealed partial class MainWindow : Window
 
     private void OnCloseSplitViewClick(object sender, RoutedEventArgs e) => _viewModel.CloseSplitView();
 
-    private async void OnOrphanAttachmentsClick(object sender, RoutedEventArgs e) => await ShowOrphanAttachmentsDialogAsync();
-
-    private void OnShowOutlineClick(object sender, RoutedEventArgs e) => _viewModel.ActiveRightPanel = RightPanelKind.Outline;
-    private void OnShowBacklinksClick(object sender, RoutedEventArgs e) => _viewModel.ActiveRightPanel = RightPanelKind.Backlinks;
-    private void OnShowOutgoingClick(object sender, RoutedEventArgs e) => _viewModel.ActiveRightPanel = RightPanelKind.OutgoingLinks;
-    private void OnShowLocalGraphClick(object sender, RoutedEventArgs e)
-    {
-        _viewModel.ActiveRightPanel = RightPanelKind.LocalGraph;
-        SyncGraphs();
-    }
-
     private async void OnDailyNoteClick(object sender, RoutedEventArgs e) => await _viewModel.OpenDailyNoteAsync();
     private void OnGlobalGraphClick(object sender, RoutedEventArgs e) => _viewModel.OpenOrFocusGlobalGraphTab();
     private void OnSettingsClick(object sender, RoutedEventArgs e) => _viewModel.OpenOrFocusSettingsTab();
     private void OnErrorInfoBarClosed(InfoBar sender, InfoBarClosedEventArgs args) => _viewModel.ErrorMessage = null;
+
+    private void OnOpenLogClick(object sender, RoutedEventArgs e) => OpenFolder(AppPaths.LogDirectory);
+
+    private void OpenFolder(string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ReportError("開啟資料夾", ex);
+        }
+    }
+
+    private async Task ShowCrashRecoveryNoticeAsync()
+    {
+        try
+        {
+            var reports = _recoveryService.GetPending();
+            if (reports.Count == 0)
+            {
+                return;
+            }
+
+            var latest = reports[^1];
+            var paths = reports.SelectMany(r => r.RelativePaths).ToList();
+            var message = paths.Count == 0
+                ? "MD筆記上次非預期關閉。當時沒有尚未儲存的筆記。"
+                : $"MD筆記上次非預期關閉。已為 {paths.Count} 篇尚未儲存的筆記另存副本，原筆記沒有被覆蓋：\n\n"
+                    + string.Join('\n', paths.Take(6).Select(p => $"• {p}"));
+            var dialog = new ContentDialog
+            {
+                Title = ResourceHelper.GetString("Dialog_RecoveryTitle", "上次非預期關閉"),
+                Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = paths.Count == 0
+                    ? ResourceHelper.GetString("MW_OpenLog.Content", "開啟記錄檔")
+                    : ResourceHelper.GetString("Dialog_RecoveryOpen", "開啟副本資料夾"),
+                CloseButtonText = ResourceHelper.GetString("Action_Close", "關閉"),
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = RootGrid.XamlRoot,
+            };
+
+            var result = await dialog.ShowAsync();
+            foreach (var report in reports)
+            {
+                _recoveryService.MarkReported(report);
+            }
+
+            if (result == ContentDialogResult.Primary)
+            {
+                // 多次當機時開上一層，才看得到全部副本。
+                var folder = paths.Count == 0 ? AppPaths.LogDirectory
+                    : reports.Count > 1 ? AppPaths.RecoveryDirectory
+                    : latest.FolderPath;
+                OpenFolder(folder);
+            }
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ReportError("讀取當機復原資料", ex);
+        }
+    }
 
     // --- Vault & File Explorer Actions ---
 
@@ -1284,6 +1213,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnRefreshVaultClick(object sender, RoutedEventArgs e) => await _viewModel.RefreshVaultAsync();
+    private async void OnNewNoteClick(object sender, RoutedEventArgs e) => await FileExplorer.CreateNoteAsync();
 
 }

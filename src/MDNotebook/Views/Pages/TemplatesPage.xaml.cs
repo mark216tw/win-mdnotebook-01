@@ -2,6 +2,7 @@ using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.ViewModels;
 using Com.MdNotebook.App.Views.Controls;
 using Com.MdNotebook.Core.Models;
+using Com.MdNotebook.Core.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -117,7 +118,8 @@ public sealed partial class TemplatesPage : UserControl
         }
         catch (Exception ex)
         {
-            StatusText.Text = ResourceHelper.Format("TP_PreviewFailed", ex.Message);
+            _viewModel?.LogError("預覽範本", ex);
+            StatusText.Text = ResourceHelper.Format("TP_PreviewFailed", ErrorMessageFormatter.Reason(ex));
         }
     }
 
@@ -158,7 +160,8 @@ public sealed partial class TemplatesPage : UserControl
         }
         catch (Exception ex)
         {
-            StatusText.Text = ResourceHelper.Format("TP_CreateFailed", ex.Message);
+            _viewModel?.LogError("建立範本", ex);
+            StatusText.Text = ResourceHelper.Format("TP_CreateFailed", ErrorMessageFormatter.Reason(ex));
         }
     }
 
@@ -287,7 +290,8 @@ public sealed partial class TemplatesPage : UserControl
         }
         catch (Exception ex)
         {
-            StatusText.Text = ResourceHelper.Format("TP_BuiltInFailed", ex.Message);
+            _viewModel?.LogError("加入內建範本", ex);
+            StatusText.Text = ResourceHelper.Format("TP_BuiltInFailed", ErrorMessageFormatter.Reason(ex));
         }
     }
 
@@ -315,7 +319,8 @@ public sealed partial class TemplatesPage : UserControl
         }
         catch (Exception ex)
         {
-            StatusText.Text = ResourceHelper.Format("TP_RenameFailed", ex.Message);
+            _viewModel?.LogError("重新命名範本", ex);
+            StatusText.Text = ResourceHelper.Format("TP_RenameFailed", ErrorMessageFormatter.Reason(ex));
         }
     }
 
@@ -349,7 +354,8 @@ public sealed partial class TemplatesPage : UserControl
         }
         catch (Exception ex)
         {
-            StatusText.Text = ResourceHelper.Format("TP_DeleteFailed", ex.Message);
+            _viewModel?.LogError("刪除範本", ex);
+            StatusText.Text = ResourceHelper.Format("TP_DeleteFailed", ErrorMessageFormatter.Reason(ex));
         }
     }
 

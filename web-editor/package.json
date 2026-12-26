@@ -18,11 +18,14 @@
     "@codemirror/view": "^6.36.4",
     "@lezer/highlight": "^1.2.1",
     "dompurify": "^3.5.2",
-    "katex": "^0.16.21",
+    "katex": "^0.19.2",
     "marked": "^15.0.7",
     "mermaid": "^11.4.1"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"
+  },
+  "overrides": {
+    "katex": "$katex"
   }
 }

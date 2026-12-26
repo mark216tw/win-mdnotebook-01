@@ -21,7 +21,7 @@ namespace Com.MdNotebook.App.Views;
 
 public sealed partial class MainWindow : Window
 {
-    private async void OnAddTabButtonClick(TabView sender, object args) => await PromptCreateNoteAsync(GetDefaultNewNoteFolder());
+    private async void OnAddTabButtonClick(TabView sender, object args) => await FileExplorer.CreateNoteAsync();
 
     private void OnTabSelectionChanged(object sender, SelectionChangedEventArgs e)
     {

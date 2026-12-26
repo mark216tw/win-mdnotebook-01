@@ -235,6 +235,7 @@
                         </StackPanel>
                         <ComboBox
                             x:Name="NewNoteTemplateCombo"
+                            DisplayMemberPath="DisplayName"
                             Grid.Column="1"
                             SelectionChanged="OnTemplateSelectionChanged"
                             AutomationProperties.Name="預設新筆記範本" />
@@ -251,6 +252,7 @@
                         </StackPanel>
                         <ComboBox
                             x:Name="DailyTemplateCombo"
+                            DisplayMemberPath="DisplayName"
                             Grid.Column="1"
                             SelectionChanged="OnTemplateSelectionChanged"
                             AutomationProperties.Name="每日筆記範本" />
@@ -291,6 +293,28 @@
                 </StackPanel>
             </Border>
 
+            <!-- 維護 -->
+            <Border Style="{StaticResource AppCardBorderStyle}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Uid="S_Maintenance" Text="維護" Style="{StaticResource CardTitleTextStyle}" />
+                        <TextBlock x:Uid="S_OrphansDesc" Text="掃描附件資料夾中沒有任何筆記引用的檔案，確認後才會刪除" TextWrapping="Wrap" Style="{StaticResource MutedCaptionTextStyle}" />
+                    </StackPanel>
+                    <Button
+                        x:Name="CleanOrphansButton"
+                        x:Uid="S_OrphansButton"
+                        Grid.Column="1"
+                        VerticalAlignment="Center"
+                        Content="清理孤立附件…"
+                        Click="OnCleanOrphansClick"
+                        AutomationProperties.Name="清理孤立附件" />
+                </Grid>
+            </Border>
+
             <!-- 關於 -->
             <Border Style="{StaticResource AppCardBorderStyle}">
                 <StackPanel Spacing="8">
@@ -298,6 +322,18 @@
                     <TextBlock x:Name="VersionText" Style="{StaticResource BodyTextStyle}" />
                     <TextBlock x:Name="FileVersionText" Style="{StaticResource MutedCaptionTextStyle}" />
                     <TextBlock x:Uid="S_Privacy" Text="所有筆記與索引均儲存於您的本機裝置，不會上傳任何資料至雲端。" TextWrapping="Wrap" Style="{StaticResource MutedCaptionTextStyle}" />
+                    <Expander x:Uid="S_License" Header="授權條款（MIT）" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="授權條款">
+                        <TextBlock x:Name="LicenseText" TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource MutedCaptionTextStyle}" />
+                    </Expander>
+                    <Expander x:Uid="S_ThirdParty" Header="第三方元件" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" AutomationProperties.Name="第三方元件">
+                        <TextBlock TextWrapping="Wrap" IsTextSelectionEnabled="True" Style="{StaticResource MutedCaptionTextStyle}">
+                            <Run Text="CodeMirror、KaTeX、Mermaid、marked（MIT）" /><LineBreak />
+                            <Run Text="DOMPurify（Apache-2.0 或 MPL-2.0）" /><LineBreak />
+                            <Run Text="CommunityToolkit.Mvvm、Entity Framework Core、YamlDotNet（MIT）" /><LineBreak />
+                            <Run Text="SQLitePCLRaw（Apache-2.0）、SQLite（公有領域）" /><LineBreak />
+                            <Run Text="Windows App SDK、WebView2（Microsoft 軟體授權條款）" />
+                        </TextBlock>
+                    </Expander>
                 </StackPanel>
             </Border>
         </StackPanel>

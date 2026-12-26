@@ -336,4 +336,13 @@
   <data name="Frontmatter_IsListName" xml:space="preserve"><value>清單類型</value></data>
   <data name="Frontmatter_RemoveName" xml:space="preserve"><value>移除屬性</value></data>
   <data name="Frontmatter_RemoveTip" xml:space="preserve"><value>移除此屬性</value></data>
+  <data name="MW_ErrorBar.Title" xml:space="preserve"><value>發生錯誤</value></data>
+  <data name="MW_OpenLog.Content" xml:space="preserve"><value>開啟記錄檔</value></data>
+  <data name="Dialog_RecoveryTitle" xml:space="preserve"><value>上次非預期關閉</value></data>
+  <data name="Dialog_RecoveryOpen" xml:space="preserve"><value>開啟副本資料夾</value></data>
+  <data name="S_Maintenance.Text" xml:space="preserve"><value>維護</value></data>
+  <data name="S_OrphansDesc.Text" xml:space="preserve"><value>掃描附件資料夾中沒有任何筆記引用的檔案，確認後才會刪除</value></data>
+  <data name="S_OrphansButton.Content" xml:space="preserve"><value>清理孤立附件…</value></data>
+  <data name="S_License.Header" xml:space="preserve"><value>授權條款（MIT）</value></data>
+  <data name="S_ThirdParty.Header" xml:space="preserve"><value>第三方元件</value></data>
 </root>

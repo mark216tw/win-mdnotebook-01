@@ -2,6 +2,7 @@ using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.Services;
 using Com.MdNotebook.App.ViewModels;
 using Com.MdNotebook.App.Views;
+using Com.MdNotebook.Core.Models;
 using Com.MdNotebook.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -14,6 +15,7 @@ public sealed partial class App : Application
     private ServiceProvider? _serviceProvider;
     private readonly SingleInstanceService _singleInstance;
     private MainWindow? _mainWindow;
+    private int _recoverySaved;
 
     public static IServiceProvider Services => ((App)Current)._serviceProvider
         ?? throw new InvalidOperationException("應用程式服務尚未初始化。");
@@ -36,14 +38,11 @@ public sealed partial class App : Application
 #if DEBUG
             logging.AddDebug();
 #endif
-            var logDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "MDNotebook",
-                "logs");
-            logging.AddProvider(new FileLoggerProvider(logDirectory));
+            logging.AddProvider(new FileLoggerProvider(AppPaths.LogDirectory));
         });
 
         services.AddSingleton<SettingsService>();
+        services.AddSingleton(new CrashRecoveryService(AppPaths.RecoveryDirectory));
         services.AddSingleton<MarkdownParserService>();
         services.AddSingleton<VaultService>();
         services.AddSingleton<VaultIndexService>();
@@ -94,6 +93,7 @@ public sealed partial class App : Application
     {
         var logger = _serviceProvider?.GetService<ILogger<App>>();
         logger?.LogCritical(e.Exception, "未處理的應用程式例外：{Message}", e.Message);
+        SaveRecoverySnapshot();
     }
 
     private void OnDomainUnhandledException(object sender, System.UnhandledExceptionEventArgs e)
@@ -106,6 +106,32 @@ public sealed partial class App : Application
         else
         {
             logger?.LogCritical("AppDomain 未處理的非例外物件（即將終止：{IsTerminating}）：{Object}", e.IsTerminating, e.ExceptionObject);
+        }
+
+        SaveRecoverySnapshot();
+    }
+
+    /// <summary>程式即將結束，先把未儲存的內容另存副本。</summary>
+    private void SaveRecoverySnapshot()
+    {
+        // 啟動完成前沒有可搶救的內容；兩個例外事件也只需處理一次。
+        if (_mainWindow is null || Interlocked.Exchange(ref _recoverySaved, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var viewModel = _serviceProvider!.GetRequiredService<MainViewModel>();
+            var notes = viewModel.Tabs.ToArray()
+                .Where(t => t.Kind == TabKind.Note && t.IsDirty && !string.IsNullOrEmpty(t.RelativePath))
+                .Select(t => new RecoveryNote(viewModel.CurrentVaultPath, t.RelativePath!, t.Content))
+                .ToList();
+            _serviceProvider!.GetRequiredService<CrashRecoveryService>().SaveSnapshot(notes, DateTime.Now);
+        }
+        catch (Exception ex)
+        {
+            _serviceProvider?.GetService<ILogger<App>>()?.LogError(ex, "保存未儲存內容失敗");
         }
     }
 
