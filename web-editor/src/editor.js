@@ -27,10 +27,13 @@ import {
   escapeHtml,
   getCalloutMeta,
   getTodayIsoDate,
+  parseImageEmbed,
+  resolveEmbedPath,
   resolveVaultAssetUrl,
   sanitizeHtml,
 } from './utils.js';
 import { scanBlockRanges } from './block-scanner.js';
+import { pickLineIndex, renderWithLineAnchors } from './reading-lines.js';
 import {
   applyHeading,
   insertBlockSnippet,
@@ -51,6 +54,9 @@ let lastEmittedContent = null;
 let noteCompletions = [];
 let knownNoteNames = new Set();
 let tagCompletions = [];
+let imagePaths = [];
+let readingRender = Promise.resolve();
+let scrollRestoreToken = 0;
 
 function rebuildKnownNoteNames() {
   const set = new Set();
@@ -268,13 +274,14 @@ class MathWidget extends WidgetType {
 }
 
 class ImageWidget extends WidgetType {
-  constructor(alt, src) {
+  constructor(alt, src, width = null) {
     super();
     this.alt = alt;
     this.src = src;
+    this.width = width;
   }
   eq(other) {
-    return other.alt === this.alt && other.src === this.src;
+    return other.alt === this.alt && other.src === this.src && other.width === this.width;
   }
   toDOM(view) {
     const wrap = document.createElement('div');
@@ -283,6 +290,7 @@ class ImageWidget extends WidgetType {
     img.src = resolveVaultAssetUrl(this.src);
     img.alt = this.alt;
     img.loading = 'lazy';
+    if (this.width) img.style.width = `${this.width}px`;
     const remeasure = () => {
       if (view) {
         view.requestMeasure();
@@ -845,6 +853,24 @@ function buildVisibleInlineDecorations(view) {
         }
       }
 
+      // Obsidian image embeds ![[file.png|300]]
+      const embedRanges = [];
+      const embedRegex = /!\[\[([^\]\r\n]+?)\]\]/g;
+      while ((m = embedRegex.exec(text)) !== null) {
+        const embed = parseImageEmbed(m[1]);
+        const from = line.from + m.index;
+        const to = from + m[0].length;
+        if (!embed || isInsideInlineCode(from, to)) continue;
+        embedRanges.push({ from, to });
+        if (selectionIntersects(state, from, to)) continue;
+        const src = resolveEmbedPath(embed.target, imagePaths);
+        decos.push({
+          from,
+          to,
+          deco: Decoration.replace({ widget: new ImageWidget(embed.target, src, embed.width) }),
+        });
+      }
+
       // Standard Markdown links [label](url)
       const extLinkRegex = /(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)/g;
       while ((m = extLinkRegex.exec(text)) !== null) {
@@ -864,7 +890,8 @@ function buildVisibleInlineDecorations(view) {
       while ((m = wikiRegex.exec(text)) !== null) {
         const from = line.from + m.index;
         const to = from + m[0].length;
-        if (!isInsideInlineCode(from, to) && !selectionIntersects(state, from, to)) {
+        const isEmbed = embedRanges.some((e) => from < e.to && to > e.from);
+        if (!isEmbed && !isInsideInlineCode(from, to) && !selectionIntersects(state, from, to)) {
           const target = m[1].trim();
           const anchor = m[2] ? m[2].trim() : null;
           const label = m[3] ? m[3].trim() : (anchor ? `${target} > ${anchor}` : target);
@@ -1222,9 +1249,11 @@ async function renderReadingView(markdownText) {
   // Strip YAML frontmatter for clean reading view and render as pills
   let body = markdownText;
   let fmHtml = '';
+  let lineOffset = 0;
   const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(body);
   if (fmMatch) {
     body = body.slice(fmMatch[0].length);
+    lineOffset = fmMatch[0].split('\n').length - 1;
     const lines = fmMatch[1].split(/\r?\n/).filter((l) => l.trim());
     fmHtml = `<div class="reading-frontmatter">${lines.map((l) => `<span class="fm-chip">${escapeHtml(l)}</span>`).join('')}</div>`;
   }
@@ -1243,6 +1272,15 @@ async function renderReadingView(markdownText) {
 
   body = body.replace(/(`+)([^`\r\n]+?)\1/g, (match) => maskToken(match));
 
+  // Image embeds become plain <img>; other ![[...]] fall through to WikiLinks.
+  body = body.replace(/!\[\[([^\]\r\n]+?)\]\]/g, (match, inner) => {
+    const embed = parseImageEmbed(inner);
+    if (!embed) return match;
+    const src = resolveEmbedPath(embed.target, imagePaths);
+    const width = embed.width ? ` width="${embed.width}"` : '';
+    return `<img src="${escapeHtml(src)}" alt="${escapeHtml(embed.target)}"${width}>`;
+  });
+
   // Replace WikiLinks with safe placeholders so marked never escapes or breaks them
   const wikiLinks = [];
   body = body.replace(/\[\[([^\]|#\r\n]+)(?:#([^\]|\r\n]+))?(?:\|([^\]\r\n]+))?\]\]/g, (_, target, anchor, alias) => {
@@ -1256,10 +1294,12 @@ async function renderReadingView(markdownText) {
 
   // Replace block math $$...$$
   const mathBlocks = [];
-  body = body.replace(/\$\$\r?\n([\s\S]*?)\r?\n\$\$/g, (_, tex) => {
+  body = body.replace(/\$\$\r?\n([\s\S]*?)\r?\n\$\$/g, (match, tex) => {
     const idx = mathBlocks.length;
     mathBlocks.push(tex.trim());
-    return `\n<div class="reading-math-block" data-math-idx="${idx}"></div>\n`;
+    // Keep the line count so source line numbers stay valid.
+    const padding = '\n'.repeat(match.split('\n').length - 1);
+    return `<div class="reading-math-block" data-math-idx="${idx}"></div>${padding}`;
   });
 
   // Replace inline math $...$
@@ -1276,8 +1316,7 @@ async function renderReadingView(markdownText) {
   // Restore protected code blocks & inline code spans before marked parses them
   body = body.replace(/MDNBPROTECTED(\d+)TOKEN/g, (_, idx) => protectedBlocks[Number(idx)]);
 
-  let html = await marked.parse(body, { gfm: true, breaks: false });
-  html = sanitizeHtml(html);
+  let html = sanitizeHtml(renderWithLineAnchors(body, lineOffset));
   html = html.replace(/MDNBWIKILINK(\d+)TOKEN/g, (_, idx) => {
     const item = wikiLinks[Number(idx)];
     if (!item) return '';
@@ -1285,6 +1324,19 @@ async function renderReadingView(markdownText) {
     return `<a class="${cls}" href="#" data-wiki-target="${escapeHtml(item.target)}" data-wiki-anchor="${escapeHtml(item.anchor)}">${escapeHtml(item.label)}</a>`;
   });
   readingEl.innerHTML = fmHtml + html;
+
+  readingEl.querySelectorAll('[data-item-lines]').forEach((list) => {
+    const lines = list.dataset.itemLines.split(',');
+    list.querySelectorAll(':scope > li').forEach((li, i) => {
+      li.dataset.line = lines[i];
+    });
+  });
+  readingEl.querySelectorAll('table[data-line]').forEach((table) => {
+    const first = Number(table.dataset.line);
+    table.querySelectorAll('tbody > tr').forEach((row, i) => {
+      row.dataset.line = String(first + 2 + i);
+    });
+  });
 
   // Resolve local vault images
   readingEl.querySelectorAll('img').forEach((img) => {
@@ -1310,6 +1362,7 @@ async function renderReadingView(markdownText) {
       const pre = codeEl.parentElement;
       const container = document.createElement('div');
       container.className = 'md-mermaid-block';
+      if (pre.dataset.line) container.dataset.line = pre.dataset.line;
       try {
         const { svg } = await m.render(`rmmd-${++mermaidCounter}`, codeEl.textContent || '');
         container.innerHTML = svg;
@@ -1337,6 +1390,7 @@ async function renderReadingView(markdownText) {
 
     const card = document.createElement('div');
     card.className = `md-callout md-callout-${meta.cls}`;
+    if (bq.dataset.line) card.dataset.line = bq.dataset.line;
 
     const header = document.createElement('div');
     header.className = 'md-callout-title';
@@ -1487,6 +1541,34 @@ async function renderReadingView(markdownText) {
     });
     pre.appendChild(btn);
   });
+}
+
+function refreshReadingView(markdownText) {
+  readingRender = renderReadingView(markdownText);
+  return readingRender;
+}
+
+function scrollReadingToLine(lineNumber) {
+  const readingEl = document.getElementById('reading-view');
+  const anchors = Array.from(readingEl.querySelectorAll('[data-line]'));
+  const index = pickLineIndex(anchors.map((el) => Number(el.dataset.line)), lineNumber);
+  const target = index < 0 ? readingEl.firstElementChild : anchors[index];
+  if (!target) return;
+
+  // Inside a long code block, aim for the line rather than the top of the block.
+  const code = target.tagName === 'PRE' ? target.querySelector('code') : null;
+  const offset = lineNumber - Number(target.dataset.line) - 1;
+  if (code && offset > 0) {
+    const total = Math.max(1, code.textContent.split('\n').length - 1);
+    const rect = code.getBoundingClientRect();
+    target.scrollIntoView({ block: 'start' });
+    readingEl.scrollBy(0, (rect.height * Math.min(offset, total)) / total);
+  } else {
+    target.scrollIntoView({ block: 'start' });
+  }
+
+  target.classList.add('md-line-flash');
+  setTimeout(() => target.classList.remove('md-line-flash'), 1200);
 }
 
 async function getKatexCssText() {
@@ -1796,7 +1878,7 @@ function setEditorMode(mode) {
   if (currentMode === 'reading') {
     editorHost.style.display = 'none';
     readingHost.style.display = 'block';
-    renderReadingView(editorView.state.doc.toString());
+    refreshReadingView(editorView.state.doc.toString());
   } else {
     readingHost.style.display = 'none';
     editorHost.style.display = 'block';
@@ -1839,7 +1921,7 @@ function applyTheme(msg) {
   }
 
   if (currentMode === 'reading') {
-    renderReadingView(editorView.state.doc.toString());
+    refreshReadingView(editorView.state.doc.toString());
   } else {
     editorView.dispatch({ effects: setModeEffect.of(currentMode) });
     requestAnimationFrame(() => editorView.requestMeasure());
@@ -1877,11 +1959,13 @@ if (window.chrome && window.chrome.webview) {
           saveCurrentSession();
         }
 
+        const restoreToken = ++scrollRestoreToken;
         const cached = incomingDocId ? docSessions.get(incomingDocId) : null;
         if (cached && cached.state.doc.toString() === incomingContent) {
           editorView.setState(cached.state);
           requestAnimationFrame(() => {
-            editorView.scrollDOM.scrollTop = cached.scrollTop;
+            // A scrollToLine that arrived meanwhile wins over the old position.
+            if (restoreToken === scrollRestoreToken) editorView.scrollDOM.scrollTop = cached.scrollTop;
           });
         } else {
           editorView.setState(createFreshState(incomingContent));
@@ -1922,7 +2006,7 @@ if (window.chrome && window.chrome.webview) {
         suppressEmit = true;
         editorView.dispatch({ changes: change, annotations: Transaction.addToHistory.of(false) });
         suppressEmit = false;
-        if (currentMode === 'reading') renderReadingView(incoming);
+        if (currentMode === 'reading') refreshReadingView(incoming);
         break;
       }
       case 'setMode': {
@@ -1936,6 +2020,11 @@ if (window.chrome && window.chrome.webview) {
       case 'scrollToLine': {
         const lineNum = Math.max(1, Math.min(msg.line || 1, editorView.state.doc.lines));
         const line = editorView.state.doc.line(lineNum);
+        scrollRestoreToken++;
+        if (currentMode === 'reading') {
+          readingRender.then(() => scrollReadingToLine(lineNum));
+          break;
+        }
         editorView.dispatch({
           selection: { anchor: line.from },
           effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
@@ -2068,9 +2157,20 @@ if (window.chrome && window.chrome.webview) {
         tagCompletions = msg.tags || [];
         rebuildKnownNoteNames();
         if (currentMode === 'reading') {
-          renderReadingView(editorView.state.doc.toString());
+          refreshReadingView(editorView.state.doc.toString());
         } else {
           editorView.dispatch({ effects: setModeEffect.of(currentMode) });
+        }
+        break;
+      }
+      case 'updateImages': {
+        const incoming = msg.paths || [];
+        if (incoming.join('\n') === imagePaths.join('\n')) break;
+        imagePaths = incoming;
+        if (currentMode === 'reading') {
+          refreshReadingView(editorView.state.doc.toString());
+        } else {
+          editorView.dispatch({ effects: refreshLiveDecorationsEffect.of(null) });
         }
         break;
       }

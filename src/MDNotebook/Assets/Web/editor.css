@@ -1219,3 +1219,8 @@ body.readable-line-length #reading-view {
     page-break-inside: avoid;
   }
 }
+
+#reading-view .md-line-flash {
+  background: color-mix(in srgb, var(--md-accent) 18%, transparent);
+  border-radius: 4px;
+}

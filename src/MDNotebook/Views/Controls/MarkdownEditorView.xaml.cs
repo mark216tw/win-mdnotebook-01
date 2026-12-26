@@ -43,6 +43,7 @@ public sealed partial class MarkdownEditorView : UserControl
     private AppSettings? _pendingSettings;
     private IReadOnlyList<NoteSummary>? _pendingAutocompleteNotes;
     private IReadOnlyList<string>? _pendingAutocompleteTags;
+    private IReadOnlyList<string>? _pendingImagePaths;
 
     public bool DeferInitialization { get; set; }
 
@@ -50,6 +51,7 @@ public sealed partial class MarkdownEditorView : UserControl
     public event EventHandler<(string Target, string? Anchor)>? WikiLinkClicked;
     public event EventHandler? SaveRequested;
     public event EventHandler<(string Base64, string Extension)>? ImageSaveRequested;
+    public event EventHandler? ImageInsertRequested;
     public event EventHandler<EditorViewMode>? ViewModeChanged;
     public event EventHandler? BookmarkToggled;
     public event EventHandler? ExportPdfRequested;
@@ -523,6 +525,16 @@ public sealed partial class MarkdownEditorView : UserControl
         });
     }
 
+    /// <summary>知識庫內的圖片清單，供 <c>![[圖片]]</c> 依檔名尋找。</summary>
+    public void UpdateImageIndex(IReadOnlyList<string> paths)
+    {
+        _pendingImagePaths = paths;
+        if (_isReady)
+        {
+            PostMessage(new { type = "updateImages", paths });
+        }
+    }
+
     public void ScrollToLine(int lineNumber)
     {
         if (_isReady)
@@ -578,6 +590,11 @@ public sealed partial class MarkdownEditorView : UserControl
                     if (_pendingAutocompleteNotes is not null && _pendingAutocompleteTags is not null)
                     {
                         UpdateAutocomplete(_pendingAutocompleteNotes, _pendingAutocompleteTags);
+                    }
+
+                    if (_pendingImagePaths is not null)
+                    {
+                        UpdateImageIndex(_pendingImagePaths);
                     }
 
                     if (_pendingContent is not null)
@@ -780,7 +797,7 @@ public sealed partial class MarkdownEditorView : UserControl
     private void OnFormatQuoteClick(object sender, RoutedEventArgs e) => SendFormatAction("quote");
     private void OnFormatWikiLinkClick(object sender, RoutedEventArgs e) => SendFormatAction("wikilink");
     private void OnFormatLinkClick(object sender, RoutedEventArgs e) => SendFormatAction("link");
-    private void OnFormatImageClick(object sender, RoutedEventArgs e) => SendFormatAction("image");
+    private void OnFormatImageClick(object sender, RoutedEventArgs e) => ImageInsertRequested?.Invoke(this, EventArgs.Empty);
     private void OnFormatCodeBlockClick(object sender, RoutedEventArgs e) => SendFormatAction("codeBlock");
     private void OnFormatTableClick(object sender, RoutedEventArgs e) => SendFormatAction("table");
     private void OnFormatHrClick(object sender, RoutedEventArgs e) => SendFormatAction("hr");

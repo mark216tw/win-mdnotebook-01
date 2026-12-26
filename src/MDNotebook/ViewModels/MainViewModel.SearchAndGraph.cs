@@ -62,6 +62,14 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    public void ClearSearchResults()
+    {
+        _searchVersion++;
+        SearchQuery = string.Empty;
+        SearchResults.Clear();
+        SearchResultSummary = string.Empty;
+    }
+
     public async Task FilterByTagAsync(string fullTag)
     {
         SearchTagFilter = fullTag;

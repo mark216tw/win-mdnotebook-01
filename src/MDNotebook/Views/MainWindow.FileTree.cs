@@ -200,6 +200,11 @@ public sealed partial class MainWindow : Window
             var newInFolder = new MenuFlyoutItem { Text = "在此資料夾新增筆記" };
             newInFolder.Click += async (_, _) => await PromptCreateNoteAsync(node.RelativePath);
             flyout.Items.Add(newInFolder);
+
+            var newSubfolder = new MenuFlyoutItem { Text = "新增子資料夾" };
+            newSubfolder.Click += async (_, _) => await PromptCreateFolderAsync(node.RelativePath);
+            flyout.Items.Add(newSubfolder);
+            flyout.Items.Add(new MenuFlyoutSeparator());
         }
         else
         {
@@ -216,6 +221,14 @@ public sealed partial class MainWindow : Window
             };
             bookmarkItem.Click += async (_, _) => await _viewModel.ToggleBookmarkAsync(node.RelativePath);
             flyout.Items.Add(bookmarkItem);
+
+            var duplicateItem = new MenuFlyoutItem { Text = "複製筆記" };
+            duplicateItem.Click += async (_, _) => await DuplicateNoteFromTreeAsync(node.RelativePath);
+            flyout.Items.Add(duplicateItem);
+
+            var copyLinkItem = new MenuFlyoutItem { Text = "複製 [[連結]]" };
+            copyLinkItem.Click += (_, _) => CopyWikiLink(node.RelativePath);
+            flyout.Items.Add(copyLinkItem);
 
             flyout.Items.Add(new MenuFlyoutSeparator());
         }
@@ -242,6 +255,44 @@ public sealed partial class MainWindow : Window
         flyout.Items.Add(deleteItem);
 
         flyout.ShowAt(tvi, e.GetPosition(tvi));
+        e.Handled = true;
+    }
+
+    private async Task DuplicateNoteFromTreeAsync(string relativePath)
+    {
+        try
+        {
+            await _viewModel.DuplicateNoteAsync(relativePath);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ErrorMessage = $"複製筆記失敗：{ex.Message}";
+        }
+    }
+
+    private void CopyWikiLink(string relativePath)
+    {
+        var data = new DataPackage();
+        data.SetText(_viewModel.VaultService.GetWikiLinkTo(relativePath));
+        Clipboard.SetContent(data);
+    }
+
+    // 項目上的右鍵已標記 Handled，這裡只處理檔案樹的空白處。
+    private void OnVaultTreeRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (!_viewModel.HasOpenVault)
+        {
+            return;
+        }
+
+        var flyout = new MenuFlyout();
+        var newNote = new MenuFlyoutItem { Text = "在根目錄新增筆記" };
+        newNote.Click += async (_, _) => await PromptCreateNoteAsync(null);
+        flyout.Items.Add(newNote);
+        var newFolder = new MenuFlyoutItem { Text = "在根目錄新增資料夾" };
+        newFolder.Click += async (_, _) => await PromptCreateFolderAsync(null);
+        flyout.Items.Add(newFolder);
+        flyout.ShowAt(VaultTreeView, e.GetPosition(VaultTreeView));
         e.Handled = true;
     }
 
@@ -442,7 +493,7 @@ public sealed partial class MainWindow : Window
     }
 
     private async void OnNewNoteClick(object sender, RoutedEventArgs e) => await PromptCreateNoteAsync(GetDefaultNewNoteFolder());
-    private async void OnNewFolderClick(object sender, RoutedEventArgs e) => await PromptCreateFolderAsync(null);
+    private async void OnNewFolderClick(object sender, RoutedEventArgs e) => await PromptCreateFolderAsync(GetDefaultNewNoteFolder());
 
     private async Task PromptCreateNoteAsync(string? folderRelativePath)
     {
@@ -477,8 +528,9 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var title = ResourceHelper.GetString("Dialog_NewFolderTitle", "新增資料夾");
         var name = await ShowNamePromptDialogAsync(
-            ResourceHelper.GetString("Dialog_NewFolderTitle", "新增資料夾"),
+            string.IsNullOrEmpty(parentRelativePath) ? title : $"{title}（位於 {parentRelativePath}）",
             "新資料夾");
         if (!string.IsNullOrWhiteSpace(name))
         {

@@ -33,6 +33,9 @@ public sealed class AppSettings
     /// <summary>上次開啟的筆記分頁（相對路徑，依分頁順序）。</summary>
     public List<string> OpenNotePaths { get; set; } = [];
 
+    /// <summary>上次釘選的筆記分頁（相對路徑）。</summary>
+    public List<string> PinnedNotePaths { get; set; } = [];
+
     public string? ActiveNotePath { get; set; }
 
     public string? SecondaryNotePath { get; set; }

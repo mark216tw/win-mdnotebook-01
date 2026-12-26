@@ -98,6 +98,13 @@ public sealed partial class MarkdownParserService
                     continue;
                 }
 
+                // ![[圖片.png]] 是嵌入的附件，不是筆記連結。
+                if (match.Index > 0 && lineWithoutInlineCode[match.Index - 1] == '!' &&
+                    VaultService.IsImagePath(target.TrimEnd('\\')))
+                {
+                    continue;
+                }
+
                 var anchor = match.Groups[2].Success ? match.Groups[2].Value.Trim() : null;
                 var alias = match.Groups[3].Success ? match.Groups[3].Value.Trim() : null;
                 var snippet = line.Trim();

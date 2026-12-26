@@ -275,7 +275,8 @@
                             AllowDrop="True"
                             DragItemsStarting="OnVaultTreeDragItemsStarting"
                             DragItemsCompleted="OnVaultTreeDragItemsCompleted"
-                            ItemInvoked="OnVaultTreeItemInvoked">
+                            ItemInvoked="OnVaultTreeItemInvoked"
+                            RightTapped="OnVaultTreeRightTapped">
                             <TreeView.ItemTemplate>
                                 <DataTemplate x:DataType="vm:FileTreeNodeViewModel">
                                     <TreeViewItem
@@ -315,6 +316,7 @@
                             <TextBox
                                 x:Name="SearchInputBox"
                                 x:Uid="MW_SearchPlaceholder" PlaceholderText="搜尋筆記內容…"
+                                TextChanged="OnSearchInputTextChanged"
                                 KeyDown="OnSearchBoxKeyDown"
                                 AutomationProperties.Name="搜尋關鍵字" />
                             <Button
@@ -388,19 +390,30 @@
                                             <ItemsControl ItemsSource="{x:Bind Matches}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="models:SearchMatchLine">
-                                                        <TextBlock
-                                                            TextWrapping="Wrap"
-                                                            MaxLines="2"
-                                                            TextTrimming="CharacterEllipsis"
-                                                            FontSize="11"
-                                                            Margin="0,2,0,0"
-                                                            Foreground="{ThemeResource AppTextMutedBrush}">
-                                                            <Run Text="{x:Bind LineNumber}" Foreground="{ThemeResource AppAccentBrush}" />
-                                                            <Run Text="  " />
-                                                            <Run Text="{x:Bind BeforeText}" />
-                                                            <Run Text="{x:Bind MatchText}" Foreground="{ThemeResource AppAccentBrush}" FontWeight="SemiBold" />
-                                                            <Run Text="{x:Bind AfterText}" />
-                                                        </TextBlock>
+                                                        <Button
+                                                            Click="OnSearchMatchLineClick"
+                                                            Tag="{x:Bind}"
+                                                            HorizontalAlignment="Stretch"
+                                                            HorizontalContentAlignment="Left"
+                                                            Background="Transparent"
+                                                            BorderThickness="0"
+                                                            Padding="2,1"
+                                                            MinHeight="0"
+                                                            AutomationProperties.Name="{x:Bind LineText}"
+                                                            ToolTipService.ToolTip="跳到這一行">
+                                                            <TextBlock
+                                                                TextWrapping="Wrap"
+                                                                MaxLines="2"
+                                                                TextTrimming="CharacterEllipsis"
+                                                                FontSize="11"
+                                                                Foreground="{ThemeResource AppTextMutedBrush}">
+                                                                <Run Text="{x:Bind LineNumber}" Foreground="{ThemeResource AppAccentBrush}" />
+                                                                <Run Text="  " />
+                                                                <Run Text="{x:Bind BeforeText}" />
+                                                                <Run Text="{x:Bind MatchText}" Foreground="{ThemeResource AppAccentBrush}" FontWeight="SemiBold" />
+                                                                <Run Text="{x:Bind AfterText}" />
+                                                            </TextBlock>
+                                                        </Button>
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>

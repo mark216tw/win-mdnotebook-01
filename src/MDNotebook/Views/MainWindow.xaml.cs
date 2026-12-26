@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
     private double _filesHeaderTitleWidth;
     private List<PaletteItemViewModel> _paletteItems = [];
     private const double MinSidePaneWidth = 180;
+    private int _cursorLine;
     private const double MaxSidePaneWidth = 560;
     private static string AllFoldersLabel => ResourceHelper.GetString("Filter_AllFolders", "（所有資料夾）");
     private static string AllTagsLabel => ResourceHelper.GetString("Filter_AllTags", "（所有標籤）");
@@ -69,6 +70,12 @@ public sealed partial class MainWindow : Window
         _appWindow.Closing += OnAppWindowClosing;
         _windowStateService.RestoreWindowState(this);
         _themeService.AttachRoot(RootGrid, _appWindow);
+
+        // 側欄要在第一次繪製前就定位；等知識庫載入完才套用，畫面會跳動一次。
+        var windowState = _viewModel.SettingsService.Current.WindowState;
+        _viewModel.IsLeftPaneOpen = windowState.IsLeftPaneOpen;
+        _viewModel.IsRightPaneOpen = windowState.IsRightPaneOpen;
+        SyncPaneVisibility();
 
         BindCollectionsAndEvents();
         RegisterOemKeyboardAccelerators();
@@ -113,12 +120,14 @@ public sealed partial class MainWindow : Window
     {
         RootGrid.Loaded -= OnRootLoaded;
 
+        // 主題與閱讀行寬要在第一篇文件顯示前送進編輯器，否則顯示後會重新排版。
+        SyncThemeToWebViews();
+
         await _viewModel.InitializeAsync();
 
         SyncPaneVisibility();
         SyncVaultVisibility();
         SyncInspectorEmptyStates();
-        SyncThemeToWebViews();
     }
 
     private void BindCollectionsAndEvents()
@@ -135,7 +144,11 @@ public sealed partial class MainWindow : Window
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.Tabs.CollectionChanged += OnTabsCollectionChanged;
-        _viewModel.OutlineHeadings.CollectionChanged += (_, _) => SyncInspectorEmptyStates();
+        _viewModel.OutlineHeadings.CollectionChanged += (_, _) =>
+        {
+            SyncInspectorEmptyStates();
+            SyncOutlineHighlight();
+        };
         _viewModel.Backlinks.CollectionChanged += (_, _) => SyncInspectorEmptyStates();
         _viewModel.OutgoingLinks.CollectionChanged += (_, _) => SyncInspectorEmptyStates();
         _viewModel.Bookmarks.CollectionChanged += (_, _) =>
@@ -184,6 +197,7 @@ public sealed partial class MainWindow : Window
         EditorView.SaveRequested += async (_, _) => await _viewModel.SaveActiveNoteAsync();
         EditorView.ViewModeChanged += (_, mode) => _viewModel.SetActiveTabViewMode(mode);
         EditorView.ImageSaveRequested += async (_, img) => await HandleImagePasteAsync(EditorView, img.Base64, img.Extension);
+        EditorView.ImageInsertRequested += async (_, _) => await PickAndInsertImageAsync(EditorView);
         EditorView.BookmarkToggled += async (_, _) =>
         {
             if (_viewModel.ActiveTab is { Kind: TabKind.Note, RelativePath: not null } tab)
@@ -194,7 +208,12 @@ public sealed partial class MainWindow : Window
         EditorView.ExportPdfRequested += async (_, _) => await ExportTabToPdfAsync(EditorView, _viewModel.ActiveTab);
         EditorView.ExportHtmlRequested += async (_, _) => await ExportTabToHtmlAsync(EditorView, _viewModel.ActiveTab);
         EditorView.PrintRequested += async (_, _) => await EditorView.PrintAsync();
-        EditorView.CursorStatsChanged += (_, stats) => _viewModel.UpdateCursorStatus(stats);
+        EditorView.CursorStatsChanged += (_, stats) =>
+        {
+            _viewModel.UpdateCursorStatus(stats);
+            _cursorLine = stats.Line;
+            SyncOutlineHighlight();
+        };
         EditorView.FolderSegmentClicked += async (_, folderPath) => await NavigateToFolderInTreeAsync(folderPath);
         EditorView.RevealInExplorerRequested += (_, _) => RevealPathInExplorer(_viewModel.ActiveTab?.RelativePath);
         EditorView.CopyPathRequested += (_, _) => CopyNotePath(_viewModel.ActiveTab?.RelativePath, fullPath: true);
@@ -218,6 +237,7 @@ public sealed partial class MainWindow : Window
             }
         };
         SecondaryEditorView.ImageSaveRequested += async (_, img) => await HandleImagePasteAsync(SecondaryEditorView, img.Base64, img.Extension);
+        SecondaryEditorView.ImageInsertRequested += async (_, _) => await PickAndInsertImageAsync(SecondaryEditorView);
         SecondaryEditorView.BookmarkToggled += async (_, _) =>
         {
             if (_viewModel.SecondaryTab is { Kind: TabKind.Note, RelativePath: not null } tab)
@@ -338,6 +358,7 @@ public sealed partial class MainWindow : Window
 
             case nameof(MainViewModel.StatusModeText):
                 StatusModeText.Text = _viewModel.StatusModeText;
+                SyncOutlineHighlight();
                 break;
 
             case nameof(MainViewModel.SearchTagFilter):
@@ -531,6 +552,7 @@ public sealed partial class MainWindow : Window
         EditorView.SetVaultPath(_viewModel.CurrentVaultPath);
         EditorView.LoadDocument(tab.Content, tab.ViewMode, tab.Id);
         EditorView.UpdateAutocomplete(_viewModel.AllNotes, _viewModel.GetAllTagStrings());
+        _ = RefreshImageIndexAsync(EditorView);
         SyncEditorFilePath(EditorView, tab.RelativePath);
         SyncActiveFilePathStatus();
         SyncBookmarkIcons();
@@ -541,6 +563,7 @@ public sealed partial class MainWindow : Window
         SecondaryEditorView.SetVaultPath(_viewModel.CurrentVaultPath);
         SecondaryEditorView.LoadDocument(tab.Content, tab.ViewMode, tab.Id);
         SecondaryEditorView.UpdateAutocomplete(_viewModel.AllNotes, _viewModel.GetAllTagStrings());
+        _ = RefreshImageIndexAsync(SecondaryEditorView);
         SecondaryTabTitleText.Text = tab.DisplayHeader;
         ToolTipService.SetToolTip(SecondaryTabTitleText, GetTabToolTip(tab));
         SyncEditorFilePath(SecondaryEditorView, tab.RelativePath);
@@ -834,10 +857,98 @@ public sealed partial class MainWindow : Window
                 extension,
                 _viewModel.SettingsService.Current.AttachmentsFolder);
             targetEditor.TryInsertText($"![]({relPath})");
+            await RefreshImageIndexAsync(targetEditor);
         }
         catch (Exception ex)
         {
             _viewModel.ErrorMessage = $"儲存貼上圖片失敗：{ex.Message}";
+        }
+    }
+
+    private async Task PickAndInsertImageAsync(MarkdownEditorView targetEditor)
+    {
+        var tab = ReferenceEquals(targetEditor, EditorView) ? _viewModel.ActiveTab : _viewModel.SecondaryTab;
+        if (!_viewModel.HasOpenVault || tab is not { Kind: TabKind.Note })
+        {
+            return;
+        }
+
+        try
+        {
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+            foreach (var extension in new[] { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".svg" })
+            {
+                picker.FileTypeFilter.Add(extension);
+            }
+
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+
+            // 選檔期間可能已切換分頁，不要插到別篇筆記。
+            var current = ReferenceEquals(targetEditor, EditorView) ? _viewModel.ActiveTab : _viewModel.SecondaryTab;
+            if (file is null || !ReferenceEquals(current, tab))
+            {
+                return;
+            }
+
+            var bytes = await File.ReadAllBytesAsync(file.Path);
+            var relPath = await _viewModel.VaultService.SaveAttachmentAsync(
+                bytes,
+                Path.GetExtension(file.Path),
+                _viewModel.SettingsService.Current.AttachmentsFolder);
+
+            if (tab.ViewMode == EditorViewMode.Reading)
+            {
+                targetEditor.SetMode(EditorViewMode.LivePreview);
+                tab.ViewMode = EditorViewMode.LivePreview;
+                if (ReferenceEquals(targetEditor, EditorView))
+                {
+                    _viewModel.SetActiveTabViewMode(EditorViewMode.LivePreview);
+                }
+            }
+
+            targetEditor.TryInsertText($"![]({relPath.Replace(" ", "%20", StringComparison.Ordinal)})");
+            await RefreshImageIndexAsync(targetEditor);
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ErrorMessage = $"插入圖片失敗：{ex.Message}";
+        }
+    }
+
+    private async Task RefreshImageIndexAsync(MarkdownEditorView editor)
+    {
+        try
+        {
+            editor.UpdateImageIndex(await _viewModel.VaultService.GetImagePathsAsync());
+        }
+        catch (Exception ex)
+        {
+            _viewModel.ErrorMessage = $"讀取圖片清單失敗：{ex.Message}";
+        }
+    }
+
+    private void SyncOutlineHighlight()
+    {
+        var index = -1;
+        if (_viewModel.ActiveTab is { Kind: TabKind.Note, ViewMode: not EditorViewMode.Reading })
+        {
+            for (var i = 0; i < _viewModel.OutlineHeadings.Count; i++)
+            {
+                if (_viewModel.OutlineHeadings[i].LineNumber <= _cursorLine)
+                {
+                    index = i;
+                }
+            }
+        }
+
+        if (OutlineListView.SelectedIndex != index && index < OutlineListView.Items.Count)
+        {
+            OutlineListView.SelectedIndex = index;
+            if (index >= 0)
+            {
+                OutlineListView.ScrollIntoView(OutlineListView.SelectedItem);
+            }
         }
     }
 

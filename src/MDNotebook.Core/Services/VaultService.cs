@@ -40,6 +40,9 @@ public sealed class VaultService : IDisposable
     private bool _pendingFullScan;
     private readonly ConcurrentDictionary<string, long> _suppressedWrites = new(StringComparer.OrdinalIgnoreCase);
     private FileSystemWatcher? _watcher;
+    private sealed record ImageIndex(string? Root, IReadOnlyList<string> Paths);
+
+    private volatile ImageIndex? _imagePaths;
     private Timer? _debounceTimer;
     private string? _vaultRoot;
 
@@ -192,6 +195,61 @@ public sealed class VaultService : IDisposable
         }
 
         return GetRelativePath(targetPath);
+    }
+
+    /// <summary>在原資料夾建立筆記副本，回傳新路徑。</summary>
+    public Task<string> DuplicateNoteAsync(string relativePath, string content, CancellationToken cancellationToken = default)
+    {
+        var folder = Path.GetDirectoryName(relativePath)?.Replace('\\', '/');
+        var name = Path.GetFileNameWithoutExtension(relativePath) + " 副本";
+        return CreateNoteAsync(name, folder, content, cancellationToken);
+    }
+
+    /// <summary>指向筆記的 <c>[[連結]]</c>；同名筆記不只一篇時帶上資料夾路徑。</summary>
+    public string GetWikiLinkTo(string relativePath)
+    {
+        var name = Path.GetFileNameWithoutExtension(relativePath);
+        var isAmbiguous = GetAllMarkdownRelativePaths()
+            .Count(p => string.Equals(Path.GetFileNameWithoutExtension(p), name, StringComparison.OrdinalIgnoreCase)) > 1;
+        var target = isAmbiguous ? relativePath[..^Path.GetExtension(relativePath).Length] : name;
+        return $"[[{target}]]";
+    }
+
+    public static bool IsImagePath(string path) =>
+        ImageExtensions.ContainsKey(Path.GetExtension(path).TrimStart('.'));
+
+    /// <summary>知識庫內所有圖片的相對路徑，供 <c>![[圖片]]</c> 依檔名尋找。</summary>
+    public Task<IReadOnlyList<string>> GetImagePathsAsync()
+    {
+        var root = _vaultRoot;
+        var cached = _imagePaths;
+        if (cached is not null && cached.Root == root)
+        {
+            return Task.FromResult(cached.Paths);
+        }
+
+        return Task.Run<IReadOnlyList<string>>(() =>
+        {
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+            {
+                return [];
+            }
+
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
+            };
+            IReadOnlyList<string> paths = Directory.EnumerateFiles(root, "*", options)
+                .Where(IsImagePath)
+                .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/'))
+                .Where(p => !p.StartsWith('.') && !p.Contains("/.", StringComparison.Ordinal))
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            _imagePaths = new ImageIndex(root, paths);
+            return paths;
+        });
     }
 
     public async Task<string> CreateNoteAsync(
@@ -522,6 +580,7 @@ public sealed class VaultService : IDisposable
         var fullPath = Path.Combine(folderFull, fileName);
 
         await File.WriteAllBytesAsync(fullPath, data, cancellationToken).ConfigureAwait(false);
+        _imagePaths = null;
         return GetRelativePath(fullPath);
     }
 
@@ -769,6 +828,9 @@ public sealed class VaultService : IDisposable
 
     private void OnFileSystemEvent(object sender, FileSystemEventArgs e)
     {
+        // 圖片等非 Markdown 檔案不會進索引，但會影響嵌入圖片的清單。
+        _imagePaths = null;
+
         lock (_watcherLock)
         {
             if (!ReferenceEquals(sender, _watcher))

@@ -407,6 +407,18 @@ public sealed partial class MainViewModel : ObservableObject
         return rel;
     }
 
+    public async Task DuplicateNoteAsync(string relativePath)
+    {
+        await FlushPendingEditsAsync();
+        var open = Tabs.FirstOrDefault(t =>
+            t.Kind == TabKind.Note &&
+            string.Equals(t.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase));
+        var content = open?.Content ?? await _vaultService.ReadNoteAsync(relativePath);
+        var created = await _vaultService.DuplicateNoteAsync(relativePath, content);
+        await RefreshVaultAsync();
+        await OpenNoteTabAsync(created);
+    }
+
     public async Task CreateFolderAsync(string folderName, string? parentRelativePath = null)
     {
         _vaultService.CreateFolder(folderName, parentRelativePath);

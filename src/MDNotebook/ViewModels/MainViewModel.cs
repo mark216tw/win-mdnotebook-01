@@ -710,6 +710,10 @@ public sealed partial class MainViewModel : ObservableObject
             .Where(t => t.Kind == TabKind.Note && !string.IsNullOrWhiteSpace(t.RelativePath))
             .Select(t => t.RelativePath!)
             .ToList();
+        s.PinnedNotePaths = Tabs
+            .Where(t => t.Kind == TabKind.Note && t.IsPinned && !string.IsNullOrWhiteSpace(t.RelativePath))
+            .Select(t => t.RelativePath!)
+            .ToList();
         s.ActiveNotePath = ActiveTab is { Kind: TabKind.Note } active ? active.RelativePath : null;
         s.SecondaryNotePath = SecondaryTab is { Kind: TabKind.Note } secondary ? secondary.RelativePath : null;
         s.IsSplitViewOpen = IsSplitViewOpen;
@@ -745,6 +749,12 @@ public sealed partial class MainViewModel : ObservableObject
         finally
         {
             _suppressHistory = false;
+        }
+
+        var pinned = s.PinnedNotePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var tab in Tabs.Where(t => t.RelativePath is not null && pinned.Contains(t.RelativePath)))
+        {
+            tab.IsPinned = true;
         }
 
         var active = Tabs.FirstOrDefault(t =>

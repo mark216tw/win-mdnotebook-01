@@ -2,7 +2,7 @@
 
 專為 Windows 11 打造的**本地優先（Local-First）** Markdown 筆記軟體，提供類似 Obsidian 的知識管理體驗。所有筆記皆以標準 `.md` 檔案儲存於您的本機資料夾，資料完全由您掌控，可自由備份、同步與版本控制。
 
-- 目前版本：**1.6.16**
+- 目前版本：**1.7.0**
 - 平台：Windows 11（build 22000 以上）x64
 - 技術：.NET 10、WinUI 3（Windows App SDK）、WebView2、SQLite
 

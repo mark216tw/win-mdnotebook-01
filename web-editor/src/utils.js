@@ -59,3 +59,29 @@ export function computeMinimalChange(oldText, newText) {
   while (tail < max - start && oldText[oldText.length - 1 - tail] === newText[newText.length - 1 - tail]) tail++;
   return { from: start, to: oldText.length - tail, insert: newText.slice(start, newText.length - tail) };
 }
+
+const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
+
+/** The inside of `![[...]]` when it embeds an image, otherwise null. */
+export function parseImageEmbed(inner) {
+  // Inside tables the separator is written as `\|`.
+  const [rawTarget, rawSize = ''] = String(inner).split('|');
+  const target = rawTarget.replace(/\\$/, '').trim();
+  if (!IMAGE_EXTENSION.test(target)) return null;
+  const size = /^\s*(\d+)(?:x\d+)?\s*$/.exec(rawSize);
+  return { target, width: size ? Number(size[1]) : null };
+}
+
+/** Finds an embedded file by vault path or, like Obsidian, by file name alone. */
+export function resolveEmbedPath(target, imagePaths) {
+  const wanted = target.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase();
+  let byName = null;
+  for (const path of imagePaths) {
+    const lower = path.toLowerCase();
+    if (lower === wanted) return path;
+    if (lower.endsWith(`/${wanted}`) && (byName === null || path.length < byName.length)) {
+      byName = path;
+    }
+  }
+  return byName ?? target;
+}

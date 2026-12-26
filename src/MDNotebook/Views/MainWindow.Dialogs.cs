@@ -11,6 +11,8 @@ namespace Com.MdNotebook.App.Views;
 
 public sealed partial class MainWindow
 {
+    private readonly Dictionary<string, string> _paletteShortcuts = [];
+
     private async Task ShowOrphanAttachmentsDialogAsync()
     {
         if (!_viewModel.HasOpenVault)
@@ -316,7 +318,9 @@ public sealed partial class MainWindow
                 .Select(x => new PaletteItemViewModel
                 {
                     Title = x.Name,
-                    Subtitle = ResourceHelper.GetString("Palette_CommandSubtitle", "指令"),
+                    Subtitle = _paletteShortcuts.TryGetValue(x.Name, out var shortcut)
+                        ? $"{ResourceHelper.GetString("Palette_CommandSubtitle", "指令")} · {shortcut}"
+                        : ResourceHelper.GetString("Palette_CommandSubtitle", "指令"),
                     Glyph = "\uE756",
                     CommandName = x.Name,
                 }));
@@ -332,6 +336,36 @@ public sealed partial class MainWindow
         static string L(string key, string fallback) => ResourceHelper.GetString(key, fallback);
 
         _paletteCommands.Clear();
+        _paletteShortcuts.Clear();
+        _paletteShortcuts[L("Cmd_NewNote", "新增筆記")] = "Ctrl+N";
+        _paletteShortcuts[L("Cmd_ReadingMode", "切換至閱讀模式")] = "Ctrl+E";
+        _paletteShortcuts[L("Cmd_Back", "回到上一頁")] = "Alt+←";
+        _paletteShortcuts[L("Cmd_Forward", "前往下一頁")] = "Alt+→";
+        _paletteShortcuts[L("Cmd_ReopenClosedTab", "重新開啟關閉的頁籤")] = "Ctrl+Shift+T";
+        _paletteShortcuts["切換專注模式 (收合左右側欄)"] = "Ctrl+Shift+Z";
+
+        foreach (var (mode, name) in new[]
+        {
+            (DisplayModeOption.System, "跟隨系統"),
+            (DisplayModeOption.Light, "淺色"),
+            (DisplayModeOption.Dark, "深色"),
+        })
+        {
+            _paletteCommands[$"顯示模式：{name}"] = () => ApplyAppearanceAsync(mode, _viewModel.SettingsService.Current.ThemePalette);
+        }
+
+        foreach (var (palette, name) in new[]
+        {
+            (ThemePaletteOption.WarmYellow, ResourceHelper.GetString("Theme_WarmYellow", "黃色護眼")),
+            (ThemePaletteOption.ClassicBlue, ResourceHelper.GetString("Theme_ClassicBlue", "經典藍")),
+            (ThemePaletteOption.ForestGreen, ResourceHelper.GetString("Theme_ForestGreen", "森林綠")),
+            (ThemePaletteOption.TwilightPurple, ResourceHelper.GetString("Theme_TwilightPurple", "暮色紫")),
+            (ThemePaletteOption.NeutralGray, ResourceHelper.GetString("Theme_NeutralGray", "中性灰")),
+        })
+        {
+            _paletteCommands[$"配色主題：{name}"] = () => ApplyAppearanceAsync(_viewModel.SettingsService.Current.DisplayMode, palette);
+        }
+
         _paletteCommands[L("Cmd_NewNote", "新增筆記")] = () => PromptCreateNoteAsync(GetDefaultNewNoteFolder());
         _paletteCommands[L("Cmd_DailyNote", "開啟或建立今日筆記")] = () => _viewModel.OpenDailyNoteAsync();
         _paletteCommands[L("Cmd_OpenGraph", "開啟全域關聯圖譜")] = () =>
@@ -404,6 +438,17 @@ public sealed partial class MainWindow
             _viewModel.IsRightPaneOpen = !anyOpen;
             return Task.CompletedTask;
         };
+    }
+
+    private async Task ApplyAppearanceAsync(DisplayModeOption mode, ThemePaletteOption palette)
+    {
+        _themeService.ApplyTheme(mode, palette);
+        if (_viewModel.ActiveTab is { Kind: TabKind.Settings })
+        {
+            _settingsView?.Bind(_viewModel);
+        }
+
+        await _viewModel.SettingsService.SaveAsync();
     }
 
     private async Task InvokePaletteSelectionAsync()

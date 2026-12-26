@@ -11,6 +11,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation.Collections;
 using Windows.Storage.Pickers;
@@ -21,6 +22,8 @@ namespace Com.MdNotebook.App.Views;
 
 public sealed partial class MainWindow : Window
 {
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _liveSearchTimer;
+
     private void RefreshFolderFilterOptions()
     {
         if (!_viewModel.HasOpenVault)
@@ -139,15 +142,90 @@ public sealed partial class MainWindow : Window
     {
         if (e.Key == VirtualKey.Enter)
         {
+            _liveSearchTimer?.Stop();
             await RunSearchFromUiAsync();
+        }
+    }
+
+    private void OnSearchInputTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_liveSearchTimer is null)
+        {
+            _liveSearchTimer = DispatcherQueue.CreateTimer();
+            _liveSearchTimer.Interval = TimeSpan.FromMilliseconds(300);
+            _liveSearchTimer.IsRepeating = false;
+            _liveSearchTimer.Tick += async (_, _) => await RunLiveSearchAsync();
+        }
+
+        _liveSearchTimer.Stop();
+        _liveSearchTimer.Start();
+    }
+
+    private async Task RunLiveSearchAsync()
+    {
+        if (!_viewModel.HasOpenVault)
+        {
+            return;
+        }
+
+        var query = SearchInputBox.Text;
+        if (string.IsNullOrWhiteSpace(query) && string.IsNullOrWhiteSpace(_viewModel.SearchTagFilter))
+        {
+            _viewModel.ClearSearchResults();
+            return;
+        }
+
+        // 打到一半的正規表示式不必跳錯誤，等能解析了再搜尋。
+        if (SearchRegexToggle.IsChecked == true && !IsValidRegex(query))
+        {
+            return;
+        }
+
+        await RunSearchFromUiAsync(refreshFilters: false);
+    }
+
+    private static bool IsValidRegex(string pattern)
+    {
+        try
+        {
+            _ = new System.Text.RegularExpressions.Regex(pattern);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private async void OnSearchMatchLineClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: SearchMatchLine match } button)
+        {
+            return;
+        }
+
+        DependencyObject? current = button;
+        while (current is not null and not ListViewItem)
+        {
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        if (current is ListViewItem container &&
+            SearchResultsList.ItemFromContainer(container) is SearchResultItem item)
+        {
+            await _viewModel.OpenNoteTabAsync(item.RelativePath, match.LineNumber);
         }
     }
 
     private async void OnExecuteSearchClick(object sender, RoutedEventArgs e) => await RunSearchFromUiAsync();
 
-    private async Task RunSearchFromUiAsync()
+    private async Task RunSearchFromUiAsync(bool refreshFilters = true)
     {
-        RefreshFolderFilterOptions();
+        if (refreshFilters)
+        {
+            RefreshFolderFilterOptions();
+        }
+
         _viewModel.SearchQuery = SearchInputBox.Text;
         _viewModel.SearchUseRegex = SearchRegexToggle.IsChecked == true;
         _viewModel.SearchCaseSensitive = SearchCaseToggle.IsChecked == true;
