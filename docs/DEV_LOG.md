@@ -14,6 +14,7 @@
 - 主程式是 `WinExe`，無法正常輸出到終端機，因此另立專案。
 - 索引放 `%AppData%/MDNotebook/cli-indexes`，不與主程式寫同一個資料庫；設定檔只讀。
 - 新增 `CliRunnerTests`。
+- 發佈 GitHub Release `v1.10.0`：Release 建置主程式與 `mdnb` 到同一資料夾，打包 `MDNotebook-v1.10.0-win-x64.zip`，附件只放本版更新說明。
 
 ### 問題與解法
 - Core 索引失敗只記錄不拋出，查詢會回空結果 → CLI 的 logger 印到 stderr 並以結束代碼 1 結束。
@@ -24,7 +25,7 @@
 - Debug 發佈主程式與 CLI 到同一資料夾，以測試知識庫實跑 `new`、`append`（中文管線）、`search`、`tags`、`backlinks`、`daily`。
 
 ### 待辦／已知限制
-- 未以 Release 發佈；合併發佈資料夾後未重新啟動主程式實測。
+- 合併發佈資料夾後未重新啟動主程式實測。
 - `mdnb` 不提供刪除、改名、批次取代，也不能叫主程式開啟指定筆記。
 
 ---
