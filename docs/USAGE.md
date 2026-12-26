@@ -279,7 +279,11 @@ aliases:
 | `Ctrl+N` | 新增筆記 |
 | `Ctrl+B` | 粗體 |
 | `Ctrl+I` | 斜體 |
-| `Ctrl+K` | 插入連結 |
+| `Ctrl+K` | 插入雙向連結（未選取文字時列出筆記） |
+| `Ctrl+1` ~ `Ctrl+6` | 套用或取消標題階層 |
+| `Ctrl+Enter` | 勾選／取消待辦（一般行轉為待辦） |
+| `Ctrl+Shift+X` / `Ctrl+Shift+H` | 刪除線／螢光標記 |
+| `Tab` / `Shift+Tab` | 表格內切換儲存格（最後一格會新增一列）；其他位置縮排 |
 | `Ctrl+Z` | 復原 |
 | `Ctrl+Y` | 重做 |
 | `Ctrl+F` | 於目前筆記中搜尋 |

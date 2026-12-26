@@ -9,11 +9,16 @@ import {
   highlightActiveLine,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
-import { searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
+import { search, searchKeymap, highlightSelectionMatches, openSearchPanel } from '@codemirror/search';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { LanguageDescription, syntaxHighlighting, HighlightStyle, bracketMatching } from '@codemirror/language';
-import { autocompletion } from '@codemirror/autocomplete';
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  startCompletion,
+} from '@codemirror/autocomplete';
 import { tags, highlightCode, tagHighlighter } from '@lezer/highlight';
 import katex from 'katex';
 import { marked } from 'marked';
@@ -33,8 +38,10 @@ import {
   insertMarkdownLink,
   toggleLinePrefix,
   toggleOrderedList,
+  toggleTaskState,
   wrapSelection,
 } from './formatting.js';
+import { moveTableCell, surroundSelection } from './editing.js';
 
 // --- Global State ---
 let currentMode = 'live'; // 'live' | 'source' | 'reading'
@@ -992,12 +999,18 @@ const liveInlinePlugin = ViewPlugin.fromClass(
 
 // --- Autocomplete for [[WikiLinks]], #tags, and /slash commands ---
 
+const TABLE_SNIPPET = '| 欄位 1 | 欄位 2 | 欄位 3 |\n| --- | --- | --- |\n| 內容 | 內容 | 內容 |\n';
+const CALLOUT_SNIPPET = '> [!NOTE] 標題\n> 內容說明\n';
+const MERMAID_SNIPPET = '```mermaid\nflowchart TD\n    A[開始] --> B[處理]\n    B --> C[完成]\n```\n';
+
+// `select` is the [start, end] offset selected after insertion, so the user can
+// type over the placeholder right away. Without it the cursor goes to the end.
 const SLASH_COMMANDS = [
-  { label: '/table', detail: '插入 Markdown 表格', keywords: 'table 表格', insert: () => '| 欄位 1 | 欄位 2 | 欄位 3 |\n| --- | --- | --- |\n| 內容 | 內容 | 內容 |\n' },
-  { label: '/code', detail: '插入程式碼區塊', keywords: 'code 程式碼', insert: () => '```\n\n```\n' },
-  { label: '/callout', detail: '插入提示區塊 (Callout)', keywords: 'callout note 提示', insert: () => '> [!NOTE] 標題\n> 內容說明\n' },
-  { label: '/mermaid', detail: '插入 Mermaid 流程圖', keywords: 'mermaid 圖表 流程', insert: () => '```mermaid\nflowchart TD\n    A[開始] --> B[處理]\n    B --> C[完成]\n```\n' },
-  { label: '/math', detail: '插入區塊數學公式', keywords: 'math katex 公式', insert: () => '$$\nE = mc^2\n$$\n' },
+  { label: '/table', detail: '插入 Markdown 表格', keywords: 'table 表格', insert: () => TABLE_SNIPPET, select: [2, 6] },
+  { label: '/code', detail: '插入程式碼區塊', keywords: 'code 程式碼', insert: () => '```\n\n```\n', select: [3, 3] },
+  { label: '/callout', detail: '插入提示區塊 (Callout)', keywords: 'callout note 提示', insert: () => CALLOUT_SNIPPET, select: [10, 12] },
+  { label: '/mermaid', detail: '插入 Mermaid 流程圖', keywords: 'mermaid 圖表 流程', insert: () => MERMAID_SNIPPET },
+  { label: '/math', detail: '插入區塊數學公式', keywords: 'math katex 公式', insert: () => '$$\nE = mc^2\n$$\n', select: [3, 11] },
   { label: '/task', detail: '插入待辦事項', keywords: 'task todo 待辦', insert: () => '- [ ] ' },
   { label: '/date', detail: '插入今日日期', keywords: 'date today 日期 今天', insert: () => getTodayIsoDate() },
   { label: '/hr', detail: '插入分隔線', keywords: 'hr divider 分隔線', insert: () => '---\n' },
@@ -1017,13 +1030,25 @@ function mdNotebookAutocomplete(context) {
         label: n.name,
         detail: n.path,
         type: 'wiki',
-        apply: `[[${n.name}]]`,
+        apply: (view, completion, from, to) => {
+          // Swallow the `]]` that bracket auto-closing already typed.
+          const end = view.state.sliceDoc(to, to + 2) === ']]' ? to + 2 : to;
+          const insert = `[[${n.name}]]`;
+          view.dispatch({
+            changes: { from, to: end, insert },
+            selection: { anchor: from + insert.length },
+          });
+        },
       }));
-    return { from: wikiMatch.from, options };
+    // Already filtered above; CodeMirror would match the `[[` against the names.
+    return { from: wikiMatch.from, options, filter: false };
   }
 
   const tagMatch = context.matchBefore(/#[\p{L}\p{N}_\-/]*$/u);
-  if (tagMatch) {
+  // `#` at the start of a line is a heading, and `page#part` is not a tag.
+  const charBeforeTag = tagMatch ? context.state.sliceDoc(Math.max(0, tagMatch.from - 1), tagMatch.from) : '';
+  const isHeadingMarker = tagMatch && /^#+$/.test(tagMatch.text) && /^\s*$/.test(charBeforeTag);
+  if (tagMatch && !isHeadingMarker && !/[\p{L}\p{N}\/]/u.test(charBeforeTag)) {
     const query = tagMatch.text.slice(1).toLowerCase();
     const options = tagCompletions
       .filter((t) => t.toLowerCase().includes(query))
@@ -1049,9 +1074,10 @@ function mdNotebookAutocomplete(context) {
         type: 'slash',
         apply: (view, completion, rangeFrom, rangeTo) => {
           const text = cmd.insert();
+          const [start, end] = cmd.select || [text.length, text.length];
           view.dispatch({
             changes: { from: rangeFrom, to: rangeTo, insert: text },
-            selection: { anchor: rangeFrom + text.length },
+            selection: { anchor: rangeFrom + start, head: rangeFrom + end },
           });
         },
       }));
@@ -1140,12 +1166,22 @@ async function highlightReadingCodeBlocks(readingEl) {
 
 // --- Formatting Helper Commands ---
 
+// Ctrl+K: link the selection, or open the note list when nothing is selected.
+function insertWikiLink(view) {
+  wrapSelection(view, '[[', ']]');
+  if (view.state.selection.main.empty) startCompletion(view);
+  return true;
+}
+
 const customKeymap = keymap.of([
   { key: 'Mod-b', run: (v) => wrapSelection(v, '**') },
   { key: 'Mod-i', run: (v) => wrapSelection(v, '*') },
   { key: 'Mod-Shift-x', run: (v) => wrapSelection(v, '~~') },
   { key: 'Mod-Shift-h', run: (v) => wrapSelection(v, '==') },
-  { key: 'Mod-k', run: (v) => wrapSelection(v, '[[', ']]') },
+  { key: 'Mod-k', run: insertWikiLink },
+  { key: 'Mod-Enter', run: toggleTaskState },
+  ...[1, 2, 3, 4, 5, 6].map((level) => ({ key: `Mod-${level}`, run: (v) => applyHeading(v, level) })),
+  { key: 'Tab', run: (v) => moveTableCell(v, 1), shift: (v) => moveTableCell(v, -1) },
   {
     key: 'Mod-s',
     run: () => {
@@ -1155,6 +1191,27 @@ const customKeymap = keymap.of([
     },
   },
 ]);
+
+// Traditional Chinese text for the find and replace panel.
+const PHRASES = {
+  Find: '尋找',
+  Replace: '取代為',
+  next: '下一個',
+  previous: '上一個',
+  all: '全選',
+  'match case': '區分大小寫',
+  regexp: '正規表示式',
+  'by word': '全字拼寫',
+  replace: '取代',
+  'replace all': '全部取代',
+  close: '關閉',
+  'current match': '目前符合項目',
+  'replaced $ matches': '已取代 $ 筆',
+  'replaced match on line $': '已取代第 $ 行',
+  'on line': '位於行',
+  'Go to line': '前往行',
+  go: '前往',
+};
 
 // --- Reading Mode Renderer ---
 
@@ -1535,7 +1592,7 @@ if (selectionToolbar) {
       case 'strikethrough': wrapSelection(editorView, '~~'); break;
       case 'highlight': wrapSelection(editorView, '=='); break;
       case 'code': wrapSelection(editorView, '`'); break;
-      case 'wikilink': wrapSelection(editorView, '[[', ']]'); break;
+      case 'wikilink': insertWikiLink(editorView); break;
       case 'link': insertMarkdownLink(editorView, false); break;
     }
     editorView.focus();
@@ -1610,8 +1667,14 @@ const editorExtensions = [
   history(),
   drawSelection(),
   highlightActiveLine(),
+  search({ top: true }),
   highlightSelectionMatches(),
   bracketMatching(),
+  closeBrackets(),
+  // Quotes are left out: auto-pairing apostrophes gets in the way of prose.
+  EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{'] } }]),
+  EditorView.inputHandler.of(surroundSelection),
+  EditorState.phrases.of(PHRASES),
   EditorView.lineWrapping,
   markdown({ base: markdownLanguage, codeLanguages: languages }),
   syntaxHighlighting(mdHighlightStyle),
@@ -1620,7 +1683,7 @@ const editorExtensions = [
   liveInlinePlugin,
   emitPlugin,
   customKeymap,
-  keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+  keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
   EditorView.domEventObservers({
     mousedown(event) {
       if (event.button === 0) {
@@ -1926,7 +1989,7 @@ if (window.chrome && window.chrome.webview) {
             wrapSelection(editorView, '`');
             break;
           case 'wikilink':
-            wrapSelection(editorView, '[[', ']]');
+            insertWikiLink(editorView);
             break;
           case 'link':
             insertMarkdownLink(editorView, false);
@@ -1969,8 +2032,7 @@ if (window.chrome && window.chrome.webview) {
             insertCodeBlock(editorView);
             break;
           case 'table': {
-            const tbl = '| 欄位 1 | 欄位 2 | 欄位 3 |\n| --- | --- | --- |\n| 內容 | 內容 | 內容 |\n';
-            insertBlockSnippet(editorView, tbl, 2, 6);
+            insertBlockSnippet(editorView, TABLE_SNIPPET, 2, 6);
             break;
           }
           case 'hr':
@@ -1987,13 +2049,11 @@ if (window.chrome && window.chrome.webview) {
             break;
           }
           case 'mermaid': {
-            const diagram = '```mermaid\nflowchart TD\n    A[開始] --> B[處理]\n    B --> C[完成]\n```\n';
-            insertBlockSnippet(editorView, diagram, diagram.length, diagram.length);
+            insertBlockSnippet(editorView, MERMAID_SNIPPET);
             break;
           }
           case 'callout': {
-            const callout = '> [!NOTE] 標題\n> 內容說明\n';
-            insertBlockSnippet(editorView, callout, 10, 12);
+            insertBlockSnippet(editorView, CALLOUT_SNIPPET, 10, 12);
             break;
           }
           case 'find':

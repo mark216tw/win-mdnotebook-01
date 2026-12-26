@@ -112,26 +112,26 @@ html, body {
 }
 
 #editor-host .cm-scroller {
-  padding: 10px 10% 120px 10%;
+  padding: 0;
   line-height: var(--md-line-height);
   font-family: var(--md-font-family);
   font-size: var(--md-font-size);
   font-weight: 400;
 }
 
-body.readable-line-length #editor-host .cm-scroller {
-  padding: 10px 28px 120px 28px;
-}
-
+/* The content box fills the whole pane, so clicking a side margin or the empty
+   space under the last line still places the cursor. */
 #editor-host .cm-content {
-  padding: 0;
+  min-height: 100%;
+  padding: 10px 10% 120px 10%;
+  cursor: text;
   font-family: var(--md-font-family);
   font-weight: 400;
 }
 
 body.readable-line-length #editor-host .cm-content {
-  max-width: 780px;
-  margin: 0 auto;
+  padding-left: max(28px, calc((100% - 780px) / 2));
+  padding-right: max(28px, calc((100% - 780px) / 2));
 }
 
 /* CodeMirror 6 measures .cm-line via getBoundingClientRect().height,

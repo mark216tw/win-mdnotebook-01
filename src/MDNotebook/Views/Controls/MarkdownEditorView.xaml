@@ -54,19 +54,19 @@
                     <Button
                         Style="{StaticResource ToolbarPillButtonStyle}"
                         AutomationProperties.Name="標題階層"
-                        ToolTipService.ToolTip="標題階層 (H1 ~ H6)">
+                        ToolTipService.ToolTip="標題階層 (Ctrl+1 ~ Ctrl+6)">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                             <FontIcon Glyph="&#xE8D2;" FontSize="13" />
                             <FontIcon Glyph="&#xE70D;" FontSize="9" />
                         </StackPanel>
                         <Button.Flyout>
                             <MenuFlyout>
-                                <MenuFlyoutItem Text="標題 1 (#)" Click="OnFormatH1Click" />
-                                <MenuFlyoutItem Text="標題 2 (##)" Click="OnFormatH2Click" />
-                                <MenuFlyoutItem Text="標題 3 (###)" Click="OnFormatH3Click" />
-                                <MenuFlyoutItem Text="標題 4 (####)" Click="OnFormatH4Click" />
-                                <MenuFlyoutItem Text="標題 5 (#####)" Click="OnFormatH5Click" />
-                                <MenuFlyoutItem Text="標題 6 (######)" Click="OnFormatH6Click" />
+                                <MenuFlyoutItem Text="標題 1 (#)" Click="OnFormatH1Click" KeyboardAcceleratorTextOverride="Ctrl+1" />
+                                <MenuFlyoutItem Text="標題 2 (##)" Click="OnFormatH2Click" KeyboardAcceleratorTextOverride="Ctrl+2" />
+                                <MenuFlyoutItem Text="標題 3 (###)" Click="OnFormatH3Click" KeyboardAcceleratorTextOverride="Ctrl+3" />
+                                <MenuFlyoutItem Text="標題 4 (####)" Click="OnFormatH4Click" KeyboardAcceleratorTextOverride="Ctrl+4" />
+                                <MenuFlyoutItem Text="標題 5 (#####)" Click="OnFormatH5Click" KeyboardAcceleratorTextOverride="Ctrl+5" />
+                                <MenuFlyoutItem Text="標題 6 (######)" Click="OnFormatH6Click" KeyboardAcceleratorTextOverride="Ctrl+6" />
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>
@@ -119,10 +119,17 @@
                         <FontIcon Glyph="&#xE8FD;" FontSize="13" />
                     </Button>
                     <Button
+                        Click="OnFormatOrderedListClick"
+                        Style="{StaticResource ToolbarIconButtonStyle}"
+                        AutomationProperties.Name="編號清單"
+                        ToolTipService.ToolTip="編號清單">
+                        <TextBlock Text="1." FontSize="13" />
+                    </Button>
+                    <Button
                         Click="OnFormatTaskClick"
                         Style="{StaticResource ToolbarIconButtonStyle}"
                         AutomationProperties.Name="待辦清單"
-                        ToolTipService.ToolTip="待辦核取方塊">
+                        ToolTipService.ToolTip="待辦清單 (Ctrl+Enter 勾選或取消)">
                         <FontIcon Glyph="&#xE73A;" FontSize="13" />
                     </Button>
                     <Button
@@ -155,9 +162,6 @@
                                 </MenuFlyoutItem>
                                 <MenuFlyoutItem Text="圖片" Click="OnFormatImageClick">
                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB9F;" /></MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="編號清單" Click="OnFormatOrderedListClick">
-                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8FD;" /></MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutItem Text="程式碼區塊" Click="OnFormatCodeBlockClick">
