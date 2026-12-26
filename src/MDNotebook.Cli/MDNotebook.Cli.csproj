@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Com.MdNotebook.Cli</RootNamespace>
+    <AssemblyName>mdnb</AssemblyName>
+    <NeutralLanguage>zh-Hant</NeutralLanguage>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MDNotebook.Core\MDNotebook.Core.csproj" />
+  </ItemGroup>
+</Project>

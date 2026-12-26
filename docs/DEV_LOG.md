@@ -4,6 +4,31 @@
 
 ---
 
+## 2026-12-26 - v1.10.0
+
+### 目標
+新增命令列工具，讓終端機與腳本可操作知識庫。
+
+### 變更
+- 新增 `src/MDNotebook.Cli`（主控台專案，組件 `mdnb`），重用 `MDNotebook.Core`，未新增套件。
+- 主程式是 `WinExe`，無法正常輸出到終端機，因此另立專案。
+- 索引放 `%AppData%/MDNotebook/cli-indexes`，不與主程式寫同一個資料庫；設定檔只讀。
+- 新增 `CliRunnerTests`。
+
+### 問題與解法
+- Core 索引失敗只記錄不拋出，查詢會回空結果 → CLI 的 logger 印到 stderr 並以結束代碼 1 結束。
+- 非 UTF-8 筆記重寫會損毀原內容 → `append` 偵測到即拒絕寫入。
+
+### 驗證
+- `dotnet build` 0 警告；`dotnet test` 80 / 80；`dotnet format` 通過。
+- Debug 發佈主程式與 CLI 到同一資料夾，以測試知識庫實跑 `new`、`append`（中文管線）、`search`、`tags`、`backlinks`、`daily`。
+
+### 待辦／已知限制
+- 未以 Release 發佈；合併發佈資料夾後未重新啟動主程式實測。
+- `mdnb` 不提供刪除、改名、批次取代，也不能叫主程式開啟指定筆記。
+
+---
+
 ## 2026-12-26 - v1.9.1
 
 ### 目標

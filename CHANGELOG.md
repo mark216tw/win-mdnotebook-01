@@ -2,6 +2,11 @@
 
 所有重要異動皆記錄於此。版本號遵循語意化版本（主.次.修）。
 
+## [1.10.0] - 2026-12-26
+
+### 新增
+- 命令列工具 `mdnb`（`src/MDNotebook.Cli`）：`list`、`show`、`search`、`tags`、`links`、`backlinks`、`new`、`append`、`daily`、`templates`，支援 `--vault` 與 `--json`。
+
 ## [1.9.1] - 2026-12-26
 
 ### 修正

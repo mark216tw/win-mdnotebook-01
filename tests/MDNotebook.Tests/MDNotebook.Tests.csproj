@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\MDNotebook.Core\MDNotebook.Core.csproj" />
+    <ProjectReference Include="..\..\src\MDNotebook.Cli\MDNotebook.Cli.csproj" />
   </ItemGroup>
 
   <ItemGroup>

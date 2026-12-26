@@ -2,7 +2,7 @@
 
 專為 Windows 11 打造的**本地優先（Local-First）** Markdown 筆記軟體，提供類似 Obsidian 的知識管理體驗。所有筆記皆以標準 `.md` 檔案儲存於您的本機資料夾，資料完全由您掌控，可自由備份、同步與版本控制。
 
-- 目前版本：**1.9.1**
+- 目前版本：**1.10.0**
 - 平台：Windows 11（build 22000 以上）x64
 - 技術：.NET 10、WinUI 3（Windows App SDK）、WebView2、SQLite
 
@@ -17,6 +17,7 @@
 - **檢索與效率工具**：書籤／我的最愛、快速切換器（`Ctrl+O`）、指令面板（`Ctrl+P`）、全域全文搜尋與批次取代（支援 Regex、大小寫與標籤篩選）、文件大綱、巢狀標籤樹、每日筆記，以及範本管理頁、新增筆記選範本、變數與游標定位。
 - **外觀與主題**：跟隨系統／淺色／深色 3 種顯示模式，搭配 5 款獨立配色主題（黃色護眼、經典藍、森林綠、暮色紫、中性灰），同步套用於原生介面、WebView2 編輯器與圖譜。
 - **視窗狀態與單一實例**：自動保存與還原視窗位置、大小、最大化狀態（含多螢幕邊界防呆），重複啟動時喚醒既有視窗。
+- **命令列工具 `mdnb`**：在終端機或腳本中列出、搜尋、建立與附加筆記、寫每日筆記、查標籤與反向連結，支援 `--json` 輸出。
 
 ---
 
@@ -57,6 +58,9 @@ dotnet test MDNotebook.sln -c Debug
 
 # 啟動應用程式
 dotnet run --project src/MDNotebook/MDNotebook.csproj -c Debug
+
+# 執行命令列工具
+dotnet run --project src/MDNotebook.Cli -c Debug -- --help
 ```
 
 若修改 `web-editor/src/editor.js` 前端編輯器原始碼，請執行：
@@ -78,6 +82,7 @@ Directory.Build.props          # 共用編譯設定與版本
 Directory.Packages.props       # 集中套件版本管理
 src/
   MDNotebook/                  # WinUI 3 主程式（Views / ViewModels / Services）
+  MDNotebook.Cli/              # 命令列工具 mdnb
   MDNotebook.Core/             # 核心函式庫（解析、索引、知識庫、設定）
 tests/
   MDNotebook.Tests/            # xUnit 單元測試

@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Help" xml:space="preserve">
+    <value>MD筆記命令列工具
+
+用法：mdnb &lt;指令&gt; [參數] [選項]
+
+指令：
+  list [資料夾]                 列出筆記
+  show &lt;筆記&gt;                   輸出筆記內容
+  search &lt;關鍵字&gt;               全文搜尋
+      --regex  --case  --tag &lt;標籤&gt;  --folder &lt;資料夾&gt;
+  tags                          列出標籤與筆記數
+  links &lt;筆記&gt;                  列出筆記連出的連結
+  backlinks &lt;筆記&gt; [--mentions] 列出反向連結（--mentions 含未連結提及）
+  new &lt;名稱&gt;                    建立筆記
+      --folder &lt;資料夾&gt;  --content &lt;文字&gt; | --stdin | --template &lt;範本&gt;
+  append &lt;筆記&gt; &lt;文字&gt;|--stdin  在筆記末尾加上文字
+  daily                         建立或取得每日筆記
+      --date &lt;yyyy-MM-dd&gt;  --append &lt;文字&gt; | --stdin
+  templates                     列出範本
+
+通用選項：
+  --vault &lt;路徑&gt;   指定知識庫（其次為 MDNB_VAULT，再來是 MD筆記目前開啟的知識庫）
+  --json           以 JSON 輸出
+  -h, --help       顯示說明
+  -v, --version    顯示版本
+  --               之後的參數一律視為文字（用於以 -- 開頭的內容）
+
+&lt;筆記&gt; 可用檔名或相對路徑（例如 專案/會議）。
+結束代碼：0 成功、1 執行失敗、2 用法錯誤。</value>
+  </data>
+  <data name="ErrorFailed" xml:space="preserve">
+    <value>執行失敗：{0}</value>
+  </data>
+  <data name="ErrorUnknownCommand" xml:space="preserve">
+    <value>未知的指令：{0}。請執行 mdnb --help。</value>
+  </data>
+  <data name="ErrorUnknownOption" xml:space="preserve">
+    <value>未知的選項：{0}</value>
+  </data>
+  <data name="ErrorMissingValue" xml:space="preserve">
+    <value>選項 {0} 缺少值。</value>
+  </data>
+  <data name="ErrorDuplicateOption" xml:space="preserve">
+    <value>選項 {0} 重複指定。</value>
+  </data>
+  <data name="ErrorUnsupportedOption" xml:space="preserve">
+    <value>指令 {0} 不支援選項 {1}。</value>
+  </data>
+  <data name="ErrorArgumentCount" xml:space="preserve">
+    <value>指令 {0} 的參數數量不正確。請執行 mdnb --help。</value>
+  </data>
+  <data name="ErrorNoVault" xml:space="preserve">
+    <value>尚未指定知識庫。請使用 --vault、設定 MDNB_VAULT，或先在 MD筆記開啟知識庫。</value>
+  </data>
+  <data name="ErrorVaultMissing" xml:space="preserve">
+    <value>找不到知識庫資料夾：{0}</value>
+  </data>
+  <data name="ErrorFolderMissing" xml:space="preserve">
+    <value>找不到資料夾：{0}</value>
+  </data>
+  <data name="ErrorNoteMissing" xml:space="preserve">
+    <value>找不到筆記：{0}</value>
+  </data>
+  <data name="ErrorNoteAmbiguous" xml:space="preserve">
+    <value>有多篇筆記名稱為「{0}」，請改用相對路徑：
+{1}</value>
+  </data>
+  <data name="ErrorTemplate" xml:space="preserve">
+    <value>找不到唯一符合的範本：{0}。請用 mdnb templates 查看。</value>
+  </data>
+  <data name="ErrorInvalidName" xml:space="preserve">
+    <value>筆記名稱無效：{0}（要指定資料夾請用 --folder）</value>
+  </data>
+  <data name="ErrorInvalidDate" xml:space="preserve">
+    <value>日期格式需為 yyyy-MM-dd：{0}</value>
+  </data>
+  <data name="ErrorContentConflict" xml:space="preserve">
+    <value>內容來源只能擇一。</value>
+  </data>
+  <data name="ErrorAppendSource" xml:space="preserve">
+    <value>append 需要文字或 --stdin 其中一個。</value>
+  </data>
+  <data name="ErrorSearchQuery" xml:space="preserve">
+    <value>search 需要關鍵字或 --tag。</value>
+  </data>
+  <data name="ErrorIndex" xml:space="preserve">
+    <value>建立索引失敗。</value>
+  </data>
+  <data name="ErrorEncoding" xml:space="preserve">
+    <value>{0} 不是 UTF-8 編碼，為避免損毀內容，未寫入。</value>
+  </data>
+</root>

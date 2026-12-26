@@ -308,7 +308,30 @@ aliases:
 
 ---
 
-## 15. 資料存放位置
+## 15. 命令列工具（mdnb）
+
+`mdnb.exe` 與 `MDNotebook.exe` 放在同一資料夾，需要 .NET 10 Runtime。不必開啟主程式即可使用。
+
+```powershell
+.\mdnb.exe search 預算 --tag 工作
+.\mdnb.exe daily --append "- [ ] 回覆信件"
+"會議紀錄" | .\mdnb.exe append 專案/會議 --stdin
+.\mdnb.exe new 週報 --folder 專案 --template 週報
+.\mdnb.exe backlinks 專案/會議 --json
+```
+
+完整指令與選項請執行 `.\mdnb.exe --help`。
+
+- 知識庫依序取自 `--vault`、環境變數 `MDNB_VAULT`、主程式目前開啟的知識庫。
+- 沿用主程式的每日筆記、範本設定；不會修改設定檔。
+- 不提供刪除、改名；`new` 遇到同名檔案會自動加編號。
+- 同名筆記不只一篇時，請用相對路徑指定。
+- 寫入的筆記若正在主程式中編輯且尚未儲存，請先儲存再執行 `append`。
+- 在 Windows PowerShell 5.1 以管線傳入中文前，請先執行 `$OutputEncoding = [Text.UTF8Encoding]::new()`（PowerShell 7 不需要）。
+
+---
+
+## 16. 資料存放位置
 
 | 資料 | 位置 |
 | --- | --- |
@@ -320,7 +343,7 @@ aliases:
 
 ---
 
-## 16. 備份、隱私與疑難排解
+## 17. 備份、隱私與疑難排解
 
 ### 備份
 

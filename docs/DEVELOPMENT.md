@@ -101,6 +101,8 @@ src/MDNotebook/
   Styles/                # 共用樣式與主題資源字典
   Strings/zh-Hant/       # 資源字串（.resw）
 
+src/MDNotebook.Cli/      # 命令列工具 mdnb（字串在 Strings/Resources.resx）
+
 src/MDNotebook.Core/
   Models/                # DTO 與設定模型
   Services/              # 核心服務
@@ -158,6 +160,13 @@ dotnet publish src/MDNotebook/MDNotebook.csproj `
   -p:WindowsPackageType=None `
   -p:Platform=x64 `
   -o publish/MDNotebook
+
+# 命令列工具放進同一資料夾
+dotnet publish src/MDNotebook.Cli/MDNotebook.Cli.csproj `
+  -c Release `
+  -r win-x64 `
+  --self-contained false `
+  -o publish/MDNotebook
 ```
 
 打包：
@@ -179,7 +188,7 @@ Compress-Archive -Path publish/MDNotebook/* -DestinationPath publish/MDNotebook-
 2. `dotnet test MDNotebook.sln -c Debug` 全部通過。
 3. `dotnet format --verify-no-changes` 無差異。
 4. 版本號已更新。
-5. ZIP 內容包含 `MDNotebook.exe`、`Assets/`、相依 DLL 與 `MDNotebook.Core.dll`。
+5. ZIP 內容包含 `MDNotebook.exe`、`mdnb.exe`、`Assets/`、相依 DLL 與 `MDNotebook.Core.dll`。
 6. 在乾淨的 Windows 11 x64 環境測試啟動。
 
 ---

@@ -8,6 +8,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MDNotebook", "src\MDNoteboo
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MDNotebook.Tests", "tests\MDNotebook.Tests\MDNotebook.Tests.csproj", "{B12F7A11-4E56-4A89-9C01-333333333333}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MDNotebook.Cli", "src\MDNotebook.Cli\MDNotebook.Cli.csproj", "{B12F7A11-4E56-4A89-9C01-444444444444}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -26,5 +28,9 @@ Global
 		{B12F7A11-4E56-4A89-9C01-333333333333}.Debug|x64.Build.0 = Debug|Any CPU
 		{B12F7A11-4E56-4A89-9C01-333333333333}.Release|x64.ActiveCfg = Release|Any CPU
 		{B12F7A11-4E56-4A89-9C01-333333333333}.Release|x64.Build.0 = Release|Any CPU
+		{B12F7A11-4E56-4A89-9C01-444444444444}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B12F7A11-4E56-4A89-9C01-444444444444}.Debug|x64.Build.0 = Debug|Any CPU
+		{B12F7A11-4E56-4A89-9C01-444444444444}.Release|x64.ActiveCfg = Release|Any CPU
+		{B12F7A11-4E56-4A89-9C01-444444444444}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal
