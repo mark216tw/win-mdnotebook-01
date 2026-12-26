@@ -13,6 +13,7 @@
 - `PaneLayoutHelper`（Core）：編輯區不足 420 有效像素時判定為窄視窗。
 - `MainWindow`：窄視窗只保留一側欄（預設收右側；使用者開哪側就收另一側），拉寬後還原；自動收合與壓縮後的寬度不寫入設定。
 - 「全部開關側欄」改為先右後左，窄視窗下保留左側。
+- 發佈 GitHub Release `v1.9.1`：依 `docs/DEVELOPMENT.md` 以 win-x64、非 .NET Self-Contained、Windows App SDK 自包含建置 `MDNotebook-v1.9.1-win-x64.zip`，附件只放本版更新說明。
 
 ### 驗證
 - `dotnet build` 0 警告；`dotnet test` 64 / 64；`dotnet format` 通過。
