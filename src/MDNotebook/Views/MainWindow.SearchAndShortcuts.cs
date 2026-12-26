@@ -275,8 +275,8 @@ public sealed partial class MainWindow : Window
     {
         args.Handled = true;
         var anyOpen = _viewModel.IsLeftPaneOpen || _viewModel.IsRightPaneOpen;
-        _viewModel.IsLeftPaneOpen = !anyOpen;
         _viewModel.IsRightPaneOpen = !anyOpen;
+        _viewModel.IsLeftPaneOpen = !anyOpen;
     }
 
     private void OnStatusModeClick(object sender, RoutedEventArgs e)

@@ -31,14 +31,14 @@ public sealed partial class MainWindow : Window
             await _viewModel.FlushPendingEditsAsync();
 
             _windowStateService.CaptureWindowState(this);
-            _viewModel.SettingsService.Current.WindowState.IsLeftPaneOpen = _viewModel.IsLeftPaneOpen;
-            _viewModel.SettingsService.Current.WindowState.IsRightPaneOpen = _viewModel.IsRightPaneOpen;
-            if (_viewModel.IsLeftPaneOpen && LeftPaneColumn.ActualWidth > MinSidePaneWidth)
+            _viewModel.SettingsService.Current.WindowState.IsLeftPaneOpen = _viewModel.IsLeftPaneOpen || _leftPaneAutoCollapsed;
+            _viewModel.SettingsService.Current.WindowState.IsRightPaneOpen = _viewModel.IsRightPaneOpen || _rightPaneAutoCollapsed;
+            if (!_isNarrow && _viewModel.IsLeftPaneOpen && LeftPaneColumn.ActualWidth > MinSidePaneWidth)
             {
                 _viewModel.SettingsService.Current.WindowState.LeftPaneWidth = LeftPaneColumn.ActualWidth;
             }
 
-            if (_viewModel.IsRightPaneOpen && RightPaneColumn.ActualWidth > MinSidePaneWidth)
+            if (!_isNarrow && _viewModel.IsRightPaneOpen && RightPaneColumn.ActualWidth > MinSidePaneWidth)
             {
                 _viewModel.SettingsService.Current.WindowState.RightPaneWidth = RightPaneColumn.ActualWidth;
             }

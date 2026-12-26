@@ -42,6 +42,9 @@ public sealed partial class MainWindow : Window
     private bool _isSyncingFilters;
     private List<PaletteItemViewModel> _paletteItems = [];
     private const double MinSidePaneWidth = 180;
+    private bool _isNarrow;
+    private bool _leftPaneAutoCollapsed;
+    private bool _rightPaneAutoCollapsed;
     private const double MaxSidePaneWidth = 560;
     private static string AllFoldersLabel => ResourceHelper.GetString("Filter_AllFolders", "（所有資料夾）");
     private static string AllTagsLabel => ResourceHelper.GetString("Filter_AllTags", "（所有標籤）");
@@ -135,6 +138,10 @@ public sealed partial class MainWindow : Window
         SyncPaneVisibility();
         SyncVaultVisibility();
         SyncEmptyStates();
+
+        // 等側欄狀態還原後才開始依寬度收合，否則會被還原值蓋掉。
+        RootGrid.SizeChanged += (_, _) => UpdatePaneNarrowState();
+        UpdatePaneNarrowState();
 
         await ShowCrashRecoveryNoticeAsync();
     }
@@ -315,6 +322,10 @@ public sealed partial class MainWindow : Window
 
             case nameof(MainViewModel.IsLeftPaneOpen):
             case nameof(MainViewModel.IsRightPaneOpen):
+                KeepSingleSidePane(e.PropertyName);
+                SyncPaneVisibility();
+                break;
+
             case nameof(MainViewModel.ActiveLeftPanel):
                 SyncPaneVisibility();
                 break;

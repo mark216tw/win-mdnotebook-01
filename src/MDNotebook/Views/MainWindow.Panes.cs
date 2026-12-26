@@ -1,4 +1,5 @@
 using Com.MdNotebook.App.ViewModels;
+using Com.MdNotebook.Core.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Input;
 
@@ -6,18 +7,109 @@ namespace Com.MdNotebook.App.Views;
 
 public sealed partial class MainWindow : Window
 {
+    /// <summary>視窗變窄時兩側欄只留一側；拉寬後還原。自動收合不寫入使用者設定。</summary>
+    private void UpdatePaneNarrowState()
+    {
+        var narrow = IsWindowNarrow();
+        if (narrow != _isNarrow)
+        {
+            _isNarrow = narrow;
+            if (narrow)
+            {
+                KeepSingleSidePane(nameof(MainViewModel.IsLeftPaneOpen));
+            }
+            else
+            {
+                RestoreAutoCollapsedPanes();
+            }
+        }
+
+        if (_isNarrow)
+        {
+            SyncPaneVisibility();
+        }
+    }
+
+    private bool IsWindowNarrow()
+    {
+        var state = _viewModel.SettingsService.Current.WindowState;
+        return RootGrid.ActualWidth > 0 && PaneLayoutHelper.IsNarrow(
+            RootGrid.ActualWidth,
+            Math.Clamp(state.LeftPaneWidth, MinSidePaneWidth, MaxSidePaneWidth),
+            Math.Clamp(state.RightPaneWidth, MinSidePaneWidth, MaxSidePaneWidth));
+    }
+
+    /// <param name="keep">要保留的一側（屬性名稱），另一側暫時收起。</param>
+    private void KeepSingleSidePane(string keep)
+    {
+        // 使用者自己開啟或兩側都關閉後，就不再由版面代為還原。
+        if (keep == nameof(MainViewModel.IsLeftPaneOpen) ? _viewModel.IsLeftPaneOpen : _viewModel.IsRightPaneOpen)
+        {
+            if (keep == nameof(MainViewModel.IsLeftPaneOpen))
+            {
+                _leftPaneAutoCollapsed = false;
+            }
+            else
+            {
+                _rightPaneAutoCollapsed = false;
+            }
+        }
+        else if (!_viewModel.IsLeftPaneOpen && !_viewModel.IsRightPaneOpen)
+        {
+            _leftPaneAutoCollapsed = _rightPaneAutoCollapsed = false;
+        }
+
+        if (!_isNarrow || !_viewModel.IsLeftPaneOpen || !_viewModel.IsRightPaneOpen)
+        {
+            return;
+        }
+
+        if (keep == nameof(MainViewModel.IsLeftPaneOpen))
+        {
+            _rightPaneAutoCollapsed = true;
+            _viewModel.IsRightPaneOpen = false;
+        }
+        else
+        {
+            _leftPaneAutoCollapsed = true;
+            _viewModel.IsLeftPaneOpen = false;
+        }
+    }
+
+    private void RestoreAutoCollapsedPanes()
+    {
+        if (_leftPaneAutoCollapsed)
+        {
+            _viewModel.IsLeftPaneOpen = true;
+        }
+
+        if (_rightPaneAutoCollapsed)
+        {
+            _viewModel.IsRightPaneOpen = true;
+        }
+
+        _leftPaneAutoCollapsed = _rightPaneAutoCollapsed = false;
+        SyncPaneVisibility();
+    }
+
+    private double DisplayPaneWidth(double saved)
+    {
+        var width = Math.Clamp(saved, MinSidePaneWidth, MaxSidePaneWidth);
+        return _isNarrow ? PaneLayoutHelper.FitPaneWidth(RootGrid.ActualWidth, width, MinSidePaneWidth) : width;
+    }
+
     private void SyncPaneVisibility()
     {
         var state = _viewModel.SettingsService.Current.WindowState;
         LeftPaneColumn.Width = _viewModel.IsLeftPaneOpen
-            ? new GridLength(Math.Clamp(state.LeftPaneWidth, MinSidePaneWidth, MaxSidePaneWidth))
+            ? new GridLength(DisplayPaneWidth(state.LeftPaneWidth))
             : new GridLength(0);
         LeftSidebarBorder.Visibility = _viewModel.IsLeftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         LeftPaneSplitter.Visibility = _viewModel.IsLeftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         LeftSplitterColumn.Width = _viewModel.IsLeftPaneOpen ? new GridLength(5) : new GridLength(0);
 
         RightPaneColumn.Width = _viewModel.IsRightPaneOpen
-            ? new GridLength(Math.Clamp(state.RightPaneWidth, MinSidePaneWidth, MaxSidePaneWidth))
+            ? new GridLength(DisplayPaneWidth(state.RightPaneWidth))
             : new GridLength(0);
         RightSidebarBorder.Visibility = _viewModel.IsRightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         RightPaneSplitter.Visibility = _viewModel.IsRightPaneOpen ? Visibility.Visible : Visibility.Collapsed;

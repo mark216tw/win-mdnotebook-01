@@ -31,4 +31,18 @@ public sealed class WindowBoundsHelperTests
         Assert.Equal(WindowBoundsHelper.MinWidth, result.Width);
         Assert.Equal(WindowBoundsHelper.MinHeight, result.Height);
     }
+
+    [Theory]
+    [InlineData(800, true)]
+    [InlineData(979, true)]
+    [InlineData(1100, false)]
+    public void PaneLayout_DetectsNarrowWindow(double width, bool expected) =>
+        Assert.Equal(expected, PaneLayoutHelper.IsNarrow(width, 232, 280));
+
+    [Theory]
+    [InlineData(1200, 500, 500)]
+    [InlineData(800, 500, 322)]
+    [InlineData(500, 280, 180)]
+    public void PaneLayout_FitsSinglePane(double width, double pane, double expected) =>
+        Assert.Equal(expected, PaneLayoutHelper.FitPaneWidth(width, pane, 180));
 }

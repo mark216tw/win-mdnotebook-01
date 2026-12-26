@@ -435,8 +435,8 @@ public sealed partial class MainWindow
         _paletteCommands["切換專注模式 (收合左右側欄)"] = () =>
         {
             var anyOpen = _viewModel.IsLeftPaneOpen || _viewModel.IsRightPaneOpen;
-            _viewModel.IsLeftPaneOpen = !anyOpen;
             _viewModel.IsRightPaneOpen = !anyOpen;
+            _viewModel.IsLeftPaneOpen = !anyOpen;
             return Task.CompletedTask;
         };
     }
