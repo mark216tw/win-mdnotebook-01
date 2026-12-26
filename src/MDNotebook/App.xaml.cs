@@ -2,19 +2,22 @@ using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.Services;
 using Com.MdNotebook.App.ViewModels;
 using Com.MdNotebook.App.Views;
-using Com.MdNotebook.Core.Models;
 using Com.MdNotebook.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
 namespace Com.MdNotebook.App;
 
 public sealed partial class App : Application
 {
+    private static readonly TimeSpan SnapshotInterval = TimeSpan.FromSeconds(5);
     private ServiceProvider? _serviceProvider;
     private readonly SingleInstanceService _singleInstance;
     private MainWindow? _mainWindow;
+    private DispatcherQueueTimer? _snapshotTimer;
+    private bool _snapshotRunning;
     private int _recoverySaved;
 
     public static IServiceProvider Services => ((App)Current)._serviceProvider
@@ -67,17 +70,64 @@ public sealed partial class App : Application
 
             _serviceProvider = BuildServiceProvider();
             await _serviceProvider.GetRequiredService<SettingsService>().LoadAsync();
+            PromoteStaleSnapshot();
 
             _mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
             _singleInstance.ActivateRequested += OnActivateRequested;
             _mainWindow.Closed += OnMainWindowClosed;
             _mainWindow.Activate();
+            StartSnapshotTimer();
         }
         catch (Exception ex)
         {
             var logger = _serviceProvider?.GetService<ILogger<App>>();
             logger?.LogCritical(ex, "應用程式啟動失敗");
             Exit();
+        }
+    }
+
+    private void PromoteStaleSnapshot()
+    {
+        try
+        {
+            _serviceProvider!.GetRequiredService<CrashRecoveryService>().PromoteStaleLiveSnapshot();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _serviceProvider?.GetService<ILogger<App>>()?.LogError(ex, "讀取上次的暫存副本失敗");
+        }
+    }
+
+    /// <summary>原生層當機或被強制結束時攔不到例外，因此定期寫副本。</summary>
+    private void StartSnapshotTimer()
+    {
+        _snapshotTimer = _mainWindow!.DispatcherQueue.CreateTimer();
+        _snapshotTimer.Interval = SnapshotInterval;
+        _snapshotTimer.Tick += OnSnapshotTimerTick;
+        _snapshotTimer.Start();
+    }
+
+    private async void OnSnapshotTimerTick(DispatcherQueueTimer sender, object args)
+    {
+        if (_snapshotRunning)
+        {
+            return;
+        }
+
+        _snapshotRunning = true;
+        try
+        {
+            var notes = _serviceProvider!.GetRequiredService<MainViewModel>().GetUnsavedNotes();
+            var recovery = _serviceProvider!.GetRequiredService<CrashRecoveryService>();
+            await Task.Run(() => recovery.UpdateLiveSnapshot(notes));
+        }
+        catch (Exception ex)
+        {
+            _serviceProvider?.GetService<ILogger<App>>()?.LogWarning(ex, "寫入暫存副本失敗");
+        }
+        finally
+        {
+            _snapshotRunning = false;
         }
     }
 
@@ -123,11 +173,11 @@ public sealed partial class App : Application
         try
         {
             var viewModel = _serviceProvider!.GetRequiredService<MainViewModel>();
-            var notes = viewModel.Tabs.ToArray()
-                .Where(t => t.Kind == TabKind.Note && t.IsDirty && !string.IsNullOrEmpty(t.RelativePath))
-                .Select(t => new RecoveryNote(viewModel.CurrentVaultPath, t.RelativePath!, t.Content))
-                .ToList();
-            _serviceProvider!.GetRequiredService<CrashRecoveryService>().SaveSnapshot(notes, DateTime.Now);
+            var recovery = _serviceProvider!.GetRequiredService<CrashRecoveryService>();
+            recovery.SaveSnapshot(viewModel.GetUnsavedNotes(), DateTime.Now);
+
+            // 已有這次的副本，暫存副本不必在下次啟動時重複告知。
+            recovery.CloseLiveSnapshot();
         }
         catch (Exception ex)
         {
@@ -149,6 +199,16 @@ public sealed partial class App : Application
         TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
         _singleInstance.ActivateRequested -= OnActivateRequested;
         _singleInstance.Dispose();
+        _snapshotTimer?.Stop();
+        try
+        {
+            _serviceProvider?.GetRequiredService<CrashRecoveryService>().CloseLiveSnapshot();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _serviceProvider?.GetService<ILogger<App>>()?.LogWarning(ex, "刪除暫存副本失敗");
+        }
+
         _serviceProvider?.GetRequiredService<VaultService>().Dispose();
         _serviceProvider?.Dispose();
     }

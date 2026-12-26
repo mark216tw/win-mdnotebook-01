@@ -2,6 +2,15 @@
 
 所有重要異動皆記錄於此。版本號遵循語意化版本（主.次.修）。
 
+## [1.9.0] - 2026-12-26
+
+### 新增
+- 編輯中每 5 秒把未儲存內容寫成暫存副本，原生層當機或被強制結束後也能取回。
+
+### 變更
+- `MainWindow`、`VaultService`、`MarkdownEditorView` 依職責拆成多個 partial 檔案。
+- 套件小版本升級：Windows App SDK 1.8、EF Core 與 Microsoft.Extensions 10.0.16、CommunityToolkit.Mvvm 8.4.2、測試套件與 CodeMirror。
+
 ## [1.8.0] - 2026-12-26
 
 ### 新增

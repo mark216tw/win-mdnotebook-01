@@ -90,7 +90,7 @@ npm run build --prefix web-editor
 src/MDNotebook/
   Views/                 # 視窗、頁面、自訂控制項
     MainWindow.xaml      # 主視窗版面
-    MainWindow.Dialogs.cs# 對話框與指令
+    MainWindow.*.cs      # 依職責拆分：分頁列、面板、關閉流程、對話框等
     MainWindow.Export.cs # 匯出與列印
     Controls/            # MarkdownEditorView、GraphViewControl
     Pages/               # SettingsPage

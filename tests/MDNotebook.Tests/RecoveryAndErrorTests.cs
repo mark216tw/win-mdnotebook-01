@@ -47,6 +47,44 @@ public sealed class RecoveryAndErrorTests : IDisposable
     }
 
     [Fact]
+    public void LiveSnapshot_LeftBehindIsReportedOnNextStart()
+    {
+        var previousRun = new CrashRecoveryService(_directory);
+        previousRun.UpdateLiveSnapshot([new RecoveryNote(@"C:\vault", "note.md", "old")]);
+        previousRun.UpdateLiveSnapshot([new RecoveryNote(@"C:\vault", "note.md", "new")]);
+        Assert.Empty(previousRun.GetPending());
+
+        var nextRun = new CrashRecoveryService(_directory);
+        nextRun.PromoteStaleLiveSnapshot();
+
+        var report = Assert.Single(nextRun.GetPending());
+        Assert.Equal("new", File.ReadAllText(Path.Combine(report.FolderPath, "01-note.md")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LiveSnapshot_IsRemovedAfterSavingOrClosing(bool saved)
+    {
+        var service = new CrashRecoveryService(_directory);
+        RecoveryNote[] notes = [new(@"C:\vault", "note.md", "text")];
+        service.UpdateLiveSnapshot(notes);
+
+        if (saved)
+        {
+            service.UpdateLiveSnapshot([]);
+        }
+        else
+        {
+            service.CloseLiveSnapshot();
+            service.UpdateLiveSnapshot(notes);
+        }
+
+        service.PromoteStaleLiveSnapshot();
+        Assert.Empty(service.GetPending());
+    }
+
+    [Fact]
     public void LogPurge_KeepsFourteenDaysAndIgnoresOtherFiles()
     {
         Directory.CreateDirectory(_directory);

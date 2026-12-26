@@ -19,15 +19,12 @@ public sealed partial class MarkdownEditorView : UserControl
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
-
     private readonly MarkdownParserService _frontmatterParser;
     private readonly ILogger<MarkdownEditorView>? _logger;
     private readonly List<(TextBox KeyBox, TextBox ValueBox, CheckBox IsListCheck)> _frontmatterRowControls = [];
     private readonly Dictionary<string, TaskCompletionSource<string>> _exportHtmlWaiters = [];
     private readonly Dictionary<string, TaskCompletionSource<bool>> _printReadyWaiters = [];
-
     private readonly Dictionary<string, TaskCompletionSource<bool>> _flushWaiters = [];
-
     private bool _isReady;
     private bool _isInitializing;
     private Task? _initTask;
@@ -48,18 +45,31 @@ public sealed partial class MarkdownEditorView : UserControl
     public bool DeferInitialization { get; set; }
 
     public event EventHandler<(string? DocId, string Content)>? ContentChanged;
+
     public event EventHandler<(string Target, string? Anchor)>? WikiLinkClicked;
+
     public event EventHandler? SaveRequested;
+
     public event EventHandler<(string Base64, string Extension)>? ImageSaveRequested;
+
     public event EventHandler? ImageInsertRequested;
+
     public event EventHandler<EditorViewMode>? ViewModeChanged;
+
     public event EventHandler? BookmarkToggled;
+
     public event EventHandler? ExportPdfRequested;
+
     public event EventHandler? ExportHtmlRequested;
+
     public event EventHandler? PrintRequested;
+
     public event EventHandler<EditorCursorStats>? CursorStatsChanged;
+
     public event EventHandler<string?>? FolderSegmentClicked;
+
     public event EventHandler? RevealInExplorerRequested;
+
     public event EventHandler? CopyPathRequested;
 
     public MarkdownEditorView()
@@ -567,207 +577,9 @@ public sealed partial class MarkdownEditorView : UserControl
         return true;
     }
 
-    private void OnWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(args.WebMessageAsJson);
-            var root = doc.RootElement;
-            if (!root.TryGetProperty("type", out var typeProp))
-            {
-                return;
-            }
-
-            switch (typeProp.GetString())
-            {
-                case "editorReady":
-                    _isReady = true;
-                    if (_pendingTokens is not null && _pendingSettings is not null)
-                    {
-                        ApplyTheme(_pendingTokens, _pendingIsDark, _pendingSettings);
-                    }
-
-                    if (_pendingAutocompleteNotes is not null && _pendingAutocompleteTags is not null)
-                    {
-                        UpdateAutocomplete(_pendingAutocompleteNotes, _pendingAutocompleteTags);
-                    }
-
-                    if (_pendingImagePaths is not null)
-                    {
-                        UpdateImageIndex(_pendingImagePaths);
-                    }
-
-                    if (_pendingContent is not null)
-                    {
-                        LoadDocument(_pendingContent, _currentMode, _pendingDocId);
-                    }
-
-                    EditorLoadingOverlay.Visibility = Visibility.Collapsed;
-                    break;
-
-                case "contentChanged":
-                    if (root.TryGetProperty("content", out var contentProp))
-                    {
-                        var content = contentProp.GetString() ?? string.Empty;
-                        var docId = root.TryGetProperty("docId", out var docProp) ? docProp.GetString() : null;
-
-                        // A flush for the outgoing document can arrive after the next
-                        // one was loaded; it must not overwrite the current content.
-                        if (docId == _currentDocId)
-                        {
-                            _currentContent = content;
-                            _pendingContent = content;
-                            _frontmatterDirty = true;
-                        }
-
-                        ContentChanged?.Invoke(this, (docId, content));
-                    }
-
-                    break;
-
-                case "cursorStats":
-                    {
-                        var line = root.TryGetProperty("line", out var lineProp) && lineProp.TryGetInt32(out var l) ? l : 1;
-                        var column = root.TryGetProperty("column", out var colProp) && colProp.TryGetInt32(out var c) ? c : 1;
-                        var selected = root.TryGetProperty("selectedCharacters", out var selProp) && selProp.TryGetInt32(out var s) ? s : 0;
-                        CursorStatsChanged?.Invoke(this, new EditorCursorStats(line, column, selected));
-                        break;
-                    }
-
-                case "openWikiLink":
-                    var target = root.TryGetProperty("target", out var tProp) ? tProp.GetString() ?? string.Empty : string.Empty;
-                    var anchor = root.TryGetProperty("anchor", out var aProp) ? aProp.GetString() : null;
-                    if (!string.IsNullOrWhiteSpace(target))
-                    {
-                        WikiLinkClicked?.Invoke(this, (target, anchor));
-                    }
-
-                    break;
-
-                case "openExternalLink":
-                    {
-                        var url = root.TryGetProperty("url", out var urlProp) ? urlProp.GetString() : null;
-                        if (!string.IsNullOrWhiteSpace(url) &&
-                            Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
-                            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
-                        {
-                            _ = Launcher.LaunchUriAsync(uri);
-                        }
-
-                        break;
-                    }
-
-                case "saveRequested":
-                    SaveRequested?.Invoke(this, EventArgs.Empty);
-                    break;
-
-                case "requestImageSave":
-                    var base64 = root.TryGetProperty("base64", out var bProp) ? bProp.GetString() ?? string.Empty : string.Empty;
-                    var ext = root.TryGetProperty("extension", out var eProp) ? eProp.GetString() ?? "png" : "png";
-                    if (!string.IsNullOrEmpty(base64))
-                    {
-                        ImageSaveRequested?.Invoke(this, (base64, ext));
-                    }
-
-                    break;
-
-                case "exportHtmlReady":
-                    {
-                        var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
-                        var html = root.TryGetProperty("html", out var htmlProp) ? htmlProp.GetString() ?? string.Empty : string.Empty;
-                        if (_exportHtmlWaiters.TryGetValue(reqId, out var tcs))
-                        {
-                            tcs.TrySetResult(html);
-                        }
-
-                        break;
-                    }
-
-                case "flushed":
-                    {
-                        var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
-                        if (_flushWaiters.TryGetValue(reqId, out var tcs))
-                        {
-                            tcs.TrySetResult(true);
-                        }
-
-                        break;
-                    }
-
-                case "printReady":
-                    {
-                        var reqId = root.TryGetProperty("requestId", out var idProp) ? idProp.GetString() ?? string.Empty : string.Empty;
-                        if (_printReadyWaiters.TryGetValue(reqId, out var tcs))
-                        {
-                            tcs.TrySetResult(true);
-                        }
-
-                        break;
-                    }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogWarning(ex, "處理編輯器 WebMessage 失敗");
-        }
-    }
-
-    private void PostMessage(object payload)
-    {
-        if (EditorWebView.CoreWebView2 is null)
-        {
-            return;
-        }
-
-        var json = JsonSerializer.Serialize(payload, JsonOptions);
-        EditorWebView.CoreWebView2.PostWebMessageAsJson(json);
-    }
-
-    private void SendFormatAction(string action)
-    {
-        if (!_isReady)
-        {
-            return;
-        }
-
-        if (_currentMode == EditorViewMode.Reading)
-        {
-            SetMode(EditorViewMode.LivePreview);
-            ViewModeChanged?.Invoke(this, EditorViewMode.LivePreview);
-        }
-
-        PostMessage(new { type = "formatAction", action });
-        FocusEditor();
-    }
-
     private void FocusEditor()
     {
         DispatcherQueue.TryEnqueue(() => EditorWebView.Focus(FocusState.Programmatic));
-    }
-
-    private void UpdateModeButtonVisuals()
-    {
-        var activeStyle = Application.Current.Resources["ActiveModeSegmentButtonStyle"] as Style;
-        var normalStyle = Application.Current.Resources["ModeSegmentButtonStyle"] as Style;
-
-        ModeLiveButton.Style = _currentMode == EditorViewMode.LivePreview ? activeStyle : normalStyle;
-        ModeSourceButton.Style = _currentMode == EditorViewMode.Source ? activeStyle : normalStyle;
-        ModeReadingButton.Style = _currentMode == EditorViewMode.Reading ? activeStyle : normalStyle;
-
-        FormatToolbarPanel.Visibility = _currentMode == EditorViewMode.Reading
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-    }
-
-    private void SelectViewMode(EditorViewMode mode)
-    {
-        if (_currentMode == mode)
-        {
-            return;
-        }
-
-        SetMode(mode);
-        ViewModeChanged?.Invoke(this, mode);
     }
 
     private static string ModeToString(EditorViewMode mode) =>
@@ -777,172 +589,4 @@ public sealed partial class MarkdownEditorView : UserControl
             EditorViewMode.Source => "source",
             _ => "live",
         };
-
-    private void OnFormatUndoClick(object sender, RoutedEventArgs e) => SendFormatAction("undo");
-    private void OnFormatRedoClick(object sender, RoutedEventArgs e) => SendFormatAction("redo");
-    private void OnFormatH1Click(object sender, RoutedEventArgs e) => SendFormatAction("h1");
-    private void OnFormatH2Click(object sender, RoutedEventArgs e) => SendFormatAction("h2");
-    private void OnFormatH3Click(object sender, RoutedEventArgs e) => SendFormatAction("h3");
-    private void OnFormatH4Click(object sender, RoutedEventArgs e) => SendFormatAction("h4");
-    private void OnFormatH5Click(object sender, RoutedEventArgs e) => SendFormatAction("h5");
-    private void OnFormatH6Click(object sender, RoutedEventArgs e) => SendFormatAction("h6");
-    private void OnFormatBoldClick(object sender, RoutedEventArgs e) => SendFormatAction("bold");
-    private void OnFormatItalicClick(object sender, RoutedEventArgs e) => SendFormatAction("italic");
-    private void OnFormatStrikethroughClick(object sender, RoutedEventArgs e) => SendFormatAction("strikethrough");
-    private void OnFormatHighlightClick(object sender, RoutedEventArgs e) => SendFormatAction("highlight");
-    private void OnFormatCodeClick(object sender, RoutedEventArgs e) => SendFormatAction("code");
-    private void OnFormatBulletListClick(object sender, RoutedEventArgs e) => SendFormatAction("bulletList");
-    private void OnFormatOrderedListClick(object sender, RoutedEventArgs e) => SendFormatAction("orderedList");
-    private void OnFormatTaskClick(object sender, RoutedEventArgs e) => SendFormatAction("task");
-    private void OnFormatQuoteClick(object sender, RoutedEventArgs e) => SendFormatAction("quote");
-    private void OnFormatWikiLinkClick(object sender, RoutedEventArgs e) => SendFormatAction("wikilink");
-    private void OnFormatLinkClick(object sender, RoutedEventArgs e) => SendFormatAction("link");
-    private void OnFormatImageClick(object sender, RoutedEventArgs e) => ImageInsertRequested?.Invoke(this, EventArgs.Empty);
-    private void OnFormatCodeBlockClick(object sender, RoutedEventArgs e) => SendFormatAction("codeBlock");
-    private void OnFormatTableClick(object sender, RoutedEventArgs e) => SendFormatAction("table");
-    private void OnFormatHrClick(object sender, RoutedEventArgs e) => SendFormatAction("hr");
-    private void OnFormatMathInlineClick(object sender, RoutedEventArgs e) => SendFormatAction("mathInline");
-    private void OnFormatMathBlockClick(object sender, RoutedEventArgs e) => SendFormatAction("mathBlock");
-    private void OnFormatMermaidClick(object sender, RoutedEventArgs e) => SendFormatAction("mermaid");
-    private void OnFormatCalloutClick(object sender, RoutedEventArgs e) => SendFormatAction("callout");
-    private void OnFormatFindClick(object sender, RoutedEventArgs e) => SendFormatAction("find");
-
-    private void OnSelectLiveModeClick(object sender, RoutedEventArgs e) => SelectViewMode(EditorViewMode.LivePreview);
-    private void OnSelectSourceModeClick(object sender, RoutedEventArgs e) => SelectViewMode(EditorViewMode.Source);
-    private void OnSelectReadingModeClick(object sender, RoutedEventArgs e) => SelectViewMode(EditorViewMode.Reading);
-
-    private void OnBookmarkToggleClick(object sender, RoutedEventArgs e) => BookmarkToggled?.Invoke(this, EventArgs.Empty);
-    private void OnExportPdfClick(object sender, RoutedEventArgs e) => ExportPdfRequested?.Invoke(this, EventArgs.Empty);
-    private void OnExportHtmlClick(object sender, RoutedEventArgs e) => ExportHtmlRequested?.Invoke(this, EventArgs.Empty);
-    private void OnPrintClick(object sender, RoutedEventArgs e) => PrintRequested?.Invoke(this, EventArgs.Empty);
-
-    private void OnTogglePropertiesClick(object sender, RoutedEventArgs e)
-    {
-        var show = FrontmatterPanel.Visibility != Visibility.Visible;
-        if (show && (_frontmatterDirty || _frontmatterRowControls.Count == 0))
-        {
-            RebuildFrontmatterUi(_currentContent);
-            _frontmatterDirty = false;
-        }
-
-        FrontmatterPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void OnAddFrontmatterPropertyClick(object sender, RoutedEventArgs e)
-    {
-        AddFrontmatterRow(new FrontmatterProperty(string.Empty, string.Empty, IsList: false));
-        FrontmatterEmptyText.Visibility = Visibility.Collapsed;
-        UpdateFrontmatterCountText();
-    }
-
-    private async void OnApplyFrontmatterClick(object sender, RoutedEventArgs e)
-    {
-        var props = new List<FrontmatterProperty>();
-        foreach (var (keyBox, valueBox, isListCheck) in _frontmatterRowControls)
-        {
-            var key = keyBox.Text.Trim();
-            if (string.IsNullOrEmpty(key))
-            {
-                continue;
-            }
-
-            props.Add(new FrontmatterProperty(key, valueBox.Text.Trim(), isListCheck.IsChecked == true));
-        }
-
-        await FlushAsync();
-        var updated = _frontmatterParser.UpdateFrontmatter(_currentContent, props);
-        _currentContent = updated;
-        LoadDocument(updated, _currentMode, _currentDocId);
-        ContentChanged?.Invoke(this, (_currentDocId, updated));
-    }
-
-    private void RebuildFrontmatterUi(string content)
-    {
-        FrontmatterRowsPanel.Children.Clear();
-        _frontmatterRowControls.Clear();
-
-        var props = _frontmatterParser.ExtractFrontmatterProperties(content);
-        foreach (var prop in props)
-        {
-            AddFrontmatterRow(prop);
-        }
-
-        FrontmatterEmptyText.Visibility = props.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        UpdateFrontmatterCountText();
-    }
-
-    private void AddFrontmatterRow(FrontmatterProperty prop)
-    {
-        var rowGrid = new Grid { ColumnSpacing = 6 };
-        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
-        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var keyPlaceholder = ResourceHelper.GetString("Frontmatter_KeyPlaceholder", "屬性名稱");
-        var keyBox = new TextBox
-        {
-            Text = prop.Key,
-            PlaceholderText = keyPlaceholder,
-            FontSize = 12,
-        };
-        AutomationProperties.SetName(keyBox, keyPlaceholder);
-        Grid.SetColumn(keyBox, 0);
-
-        var valueBox = new TextBox
-        {
-            Text = prop.Value,
-            PlaceholderText = prop.IsList
-                ? ResourceHelper.GetString("Frontmatter_ListValuePlaceholder", "以逗號分隔多筆值…")
-                : ResourceHelper.GetString("Frontmatter_ValuePlaceholder", "屬性值…"),
-            FontSize = 12,
-        };
-        AutomationProperties.SetName(valueBox, ResourceHelper.GetString("Frontmatter_ValuePlaceholder", "屬性值…"));
-        Grid.SetColumn(valueBox, 1);
-
-        var isListCheck = new CheckBox
-        {
-            Content = ResourceHelper.GetString("Frontmatter_IsList", "清單"),
-            IsChecked = prop.IsList,
-            MinWidth = 0,
-            VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 12,
-        };
-        AutomationProperties.SetName(isListCheck, ResourceHelper.GetString("Frontmatter_IsListName", "清單類型"));
-        Grid.SetColumn(isListCheck, 2);
-
-        var removeBtn = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 11 },
-            Padding = new Thickness(6, 4, 6, 4),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        AutomationProperties.SetName(removeBtn, ResourceHelper.GetString("Frontmatter_RemoveName", "移除屬性"));
-        ToolTipService.SetToolTip(removeBtn, ResourceHelper.GetString("Frontmatter_RemoveTip", "移除此屬性"));
-        Grid.SetColumn(removeBtn, 3);
-
-        var entry = (keyBox, valueBox, isListCheck);
-        _frontmatterRowControls.Add(entry);
-
-        removeBtn.Click += (_, _) =>
-        {
-            _frontmatterRowControls.Remove(entry);
-            FrontmatterRowsPanel.Children.Remove(rowGrid);
-            FrontmatterEmptyText.Visibility = _frontmatterRowControls.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            UpdateFrontmatterCountText();
-        };
-
-        rowGrid.Children.Add(keyBox);
-        rowGrid.Children.Add(valueBox);
-        rowGrid.Children.Add(isListCheck);
-        rowGrid.Children.Add(removeBtn);
-        FrontmatterRowsPanel.Children.Add(rowGrid);
-    }
-
-    private void UpdateFrontmatterCountText()
-    {
-        FrontmatterCountText.Text = _frontmatterRowControls.Count > 0
-            ? $"({_frontmatterRowControls.Count})"
-            : string.Empty;
-    }
 }

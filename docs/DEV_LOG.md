@@ -4,6 +4,30 @@
 
 ---
 
+## 2026-12-26 - v1.9.0
+
+### 目標
+當機復原改為定期寫副本、拆分大檔案、小版本套件升級。
+
+### 變更
+- `CrashRecoveryService`：新增暫存副本（寫入、關閉、啟動時轉為當機副本）；`App.xaml.cs` 每 5 秒寫入。
+- 拆分 partial 檔案（程式行未增減，只移動並清除多餘 `using`）：`MainWindow`（TabStrip、Panes、Closing）、`VaultService`（Items、Attachments、SampleVault、Watcher）、`MarkdownEditorView`（Messaging、Toolbar、Frontmatter）。
+- 套件升級原因：取得修正版。Windows App SDK 1.7 → 1.8.260921001、EF Core 與 Extensions 10.0.5 → 10.0.16、Mvvm 8.4.2、Test SDK 17.14.2、xunit runner 3.1.5、npm 在既有版本範圍內更新。
+- 未升級：大版本（Windows App SDK 2.x、.NET 11 系列、marked、mermaid、xunit runner 4）、esbuild 0.28、Windows SDK BuildTools 10.0.28000。
+
+### 問題與解法
+- 實機測試第一次啟動到 `bin/Debug` 的舊版 1.4.0 → 方案建置的輸出在 `bin/x64/Debug`。
+
+### 驗證
+- `dotnet build` 0 警告 0 錯誤；`dotnet test` 58 / 58；`dotnet format` 通過；`npm test` 23 / 23；NuGet 與 npm 無已知弱點。
+- 實機（測試知識庫）：輸入未存檔文字 → 副本產生、原檔未變 → 強制結束 → 重開出現復原提示；存檔後與「不儲存」關閉後副本移除；模式切換、側欄、分割畫面、屬性面板、粗體按鈕可操作。
+
+### 待辦／已知限制
+- 副本最多落後 5 秒；編輯器尚未送到主程式的最後幾個按鍵仍無法取回。
+- 拆分後的檔案樹監看與附件功能只由單元測試涵蓋，未實機操作。
+
+---
+
 ## 2026-12-26 - v1.8.0
 
 ### 目標

@@ -1,7 +1,5 @@
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Text;
 using Com.MdNotebook.App.Helpers;
 using Com.MdNotebook.App.Services;
 using Com.MdNotebook.App.ViewModels;
@@ -13,7 +11,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Foundation.Collections;
 using Windows.Storage.Pickers;
 using Windows.System;
 using WinRT.Interop;
@@ -357,178 +354,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnTabsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        RebuildTabViewItems();
-        SyncActiveTabVisuals();
-    }
-
-    private void RebuildTabViewItems()
-    {
-        _isSyncingTabs = true;
-        try
-        {
-            foreach (var (oldVm, oldHandler) in _tabPropertyHandlers)
-            {
-                oldVm.PropertyChanged -= oldHandler;
-            }
-
-            _tabPropertyHandlers.Clear();
-            WorkspaceTabView.TabItems.Clear();
-
-            foreach (var tabVm in _viewModel.Tabs)
-            {
-                var item = new TabViewItem
-                {
-                    Header = tabVm.DisplayHeader,
-                    Tag = tabVm,
-                    IsClosable = !tabVm.IsPinned,
-                    IconSource = new FontIconSource { Glyph = tabVm.IconGlyph },
-                };
-
-                item.PointerPressed += OnTabItemPointerPressed;
-                item.RightTapped += OnTabItemRightTapped;
-                UpdateTabItemToolTip(item, tabVm);
-
-                PropertyChangedEventHandler handler = (s, args) =>
-                {
-                    if (s is not WorkspaceTabViewModel vm)
-                    {
-                        return;
-                    }
-
-                    if (args.PropertyName == nameof(WorkspaceTabViewModel.DisplayHeader))
-                    {
-                        item.Header = vm.DisplayHeader;
-                        if (ReferenceEquals(vm, _viewModel.SecondaryTab))
-                        {
-                            SecondaryTabTitleText.Text = vm.DisplayHeader;
-                        }
-                    }
-                    else if (args.PropertyName == nameof(WorkspaceTabViewModel.RelativePath))
-                    {
-                        UpdateTabItemToolTip(item, vm);
-                        if (ReferenceEquals(vm, _viewModel.ActiveTab))
-                        {
-                            SyncEditorFilePath(EditorView, vm.RelativePath);
-                            SyncActiveFilePathStatus();
-                        }
-                        if (ReferenceEquals(vm, _viewModel.SecondaryTab))
-                        {
-                            SyncEditorFilePath(SecondaryEditorView, vm.RelativePath);
-                            ToolTipService.SetToolTip(SecondaryTabTitleText, GetTabToolTip(vm));
-                        }
-                    }
-                    else if (args.PropertyName == nameof(WorkspaceTabViewModel.IsPinned))
-                    {
-                        item.IsClosable = !vm.IsPinned;
-                        item.IconSource = new FontIconSource { Glyph = vm.IconGlyph };
-                    }
-                };
-
-                tabVm.PropertyChanged += handler;
-                _tabPropertyHandlers[tabVm] = handler;
-                WorkspaceTabView.TabItems.Add(item);
-            }
-
-            SelectActiveTabInTabView();
-        }
-        finally
-        {
-            _isSyncingTabs = false;
-        }
-    }
-
-    private void SelectActiveTabInTabView()
-    {
-        if (_viewModel.ActiveTab is null)
-        {
-            WorkspaceTabView.SelectedItem = null;
-            return;
-        }
-
-        foreach (TabViewItem item in WorkspaceTabView.TabItems)
-        {
-            if (ReferenceEquals(item.Tag, _viewModel.ActiveTab))
-            {
-                WorkspaceTabView.SelectedItem = item;
-                break;
-            }
-        }
-    }
-
-    private void SyncActiveTabVisuals()
-    {
-        _isSyncingTabs = true;
-        try
-        {
-            SelectActiveTabInTabView();
-        }
-        finally
-        {
-            _isSyncingTabs = false;
-        }
-
-        var active = _viewModel.ActiveTab;
-        NoTabEmptyState.Visibility = active is null ? Visibility.Visible : Visibility.Collapsed;
-        EditorView.Visibility = active?.Kind == TabKind.Note ? Visibility.Visible : Visibility.Collapsed;
-        GlobalGraphView.Visibility = active?.Kind == TabKind.GlobalGraph ? Visibility.Visible : Visibility.Collapsed;
-        GraphToolbar.Visibility = active?.Kind == TabKind.GlobalGraph ? Visibility.Visible : Visibility.Collapsed;
-
-        if (active?.Kind == TabKind.Settings)
-        {
-            if (_settingsView is null)
-            {
-                _settingsView = new Views.Pages.SettingsPage();
-                _settingsView.EditorSettingsChanged += (_, _) => SyncThemeToWebViews();
-                _settingsView.OrphanCleanupRequested += async (_, _) => await ShowOrphanAttachmentsDialogAsync();
-                TabContentGrid.Children.Add(_settingsView);
-            }
-
-            _settingsView.Visibility = Visibility.Visible;
-            _settingsView.Bind(_viewModel);
-        }
-        else if (_settingsView is not null)
-        {
-            _settingsView.Visibility = Visibility.Collapsed;
-        }
-
-        if (active?.Kind == TabKind.Templates)
-        {
-            if (_templatesView is null)
-            {
-                _templatesView = new Views.Pages.TemplatesPage();
-                TabContentGrid.Children.Add(_templatesView);
-            }
-
-            _templatesView.Visibility = Visibility.Visible;
-            _templatesView.Bind(_viewModel);
-        }
-        else if (_templatesView is not null)
-        {
-            _templatesView.Visibility = Visibility.Collapsed;
-        }
-
-        if (active?.Kind == TabKind.GlobalGraph)
-        {
-            _ = GlobalGraphView.EnsureInitializedAsync();
-            RefreshFolderFilterOptions();
-            SyncGraphs();
-        }
-
-        if (active is { Kind: TabKind.Note, RelativePath: not null })
-        {
-            SyncEditorFilePath(EditorView, active.RelativePath);
-        }
-        else
-        {
-            EditorView.SetFilePath(null, null, null);
-        }
-
-        FileExplorer.SyncSelectionToActiveTab();
-        SyncActiveFilePathStatus();
-    }
-
     private void OnActiveNoteContentLoaded(object? sender, WorkspaceTabViewModel tab)
     {
         EditorView.SetVaultPath(_viewModel.CurrentVaultPath);
@@ -576,25 +401,6 @@ public sealed partial class MainWindow : Window
     {
         var fullPath = TryGetFullPath(relativePath);
         editor.SetFilePath(_viewModel.CurrentVaultName, relativePath, fullPath);
-    }
-
-    private void UpdateTabItemToolTip(TabViewItem item, WorkspaceTabViewModel tab)
-    {
-        var tip = GetTabToolTip(tab);
-        ToolTipService.SetToolTip(item, tip);
-    }
-
-    private string? GetTabToolTip(WorkspaceTabViewModel tab)
-    {
-        if (tab.Kind != TabKind.Note || string.IsNullOrEmpty(tab.RelativePath))
-        {
-            return null;
-        }
-
-        var fullPath = TryGetFullPath(tab.RelativePath);
-        return string.IsNullOrEmpty(fullPath)
-            ? tab.RelativePath
-            : $"{tab.RelativePath}\n{fullPath}";
     }
 
     private string? TryGetFullPath(string? relativePath)
@@ -732,46 +538,6 @@ public sealed partial class MainWindow : Window
         SyncActiveFilePathStatus();
     }
 
-    private void SyncPaneVisibility()
-    {
-        var state = _viewModel.SettingsService.Current.WindowState;
-        LeftPaneColumn.Width = _viewModel.IsLeftPaneOpen
-            ? new GridLength(Math.Clamp(state.LeftPaneWidth, MinSidePaneWidth, MaxSidePaneWidth))
-            : new GridLength(0);
-        LeftSidebarBorder.Visibility = _viewModel.IsLeftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
-        LeftPaneSplitter.Visibility = _viewModel.IsLeftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
-        LeftSplitterColumn.Width = _viewModel.IsLeftPaneOpen ? new GridLength(5) : new GridLength(0);
-
-        RightPaneColumn.Width = _viewModel.IsRightPaneOpen
-            ? new GridLength(Math.Clamp(state.RightPaneWidth, MinSidePaneWidth, MaxSidePaneWidth))
-            : new GridLength(0);
-        RightSidebarBorder.Visibility = _viewModel.IsRightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
-        RightPaneSplitter.Visibility = _viewModel.IsRightPaneOpen ? Visibility.Visible : Visibility.Collapsed;
-        RightSplitterColumn.Width = _viewModel.IsRightPaneOpen ? new GridLength(5) : new GridLength(0);
-
-        FileExplorer.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Files ? Visibility.Visible : Visibility.Collapsed;
-        SearchPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Search ? Visibility.Visible : Visibility.Collapsed;
-        TagsPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Tags ? Visibility.Visible : Visibility.Collapsed;
-        BookmarksPanel.Visibility = _viewModel.ActiveLeftPanel == LeftPanelKind.Bookmarks ? Visibility.Visible : Visibility.Collapsed;
-
-        Inspector.SyncPanel();
-        SyncPanelButtonHighlights();
-    }
-
-    private void SyncPanelButtonHighlights()
-    {
-        var ribbonNormal = Application.Current.Resources["RibbonIconButtonStyle"] as Style;
-        var ribbonActive = Application.Current.Resources["ActiveRibbonIconButtonStyle"] as Style;
-        var toolbarNormal = Application.Current.Resources["ToolbarIconButtonStyle"] as Style;
-        var toolbarActive = Application.Current.Resources["ActiveToolbarIconButtonStyle"] as Style;
-
-        RibbonFilesButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Files ? ribbonActive : ribbonNormal;
-        RibbonSearchButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Search ? ribbonActive : ribbonNormal;
-        RibbonTagsButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Tags ? ribbonActive : ribbonNormal;
-        RibbonBookmarksButton.Style = _viewModel.IsLeftPaneOpen && _viewModel.ActiveLeftPanel == LeftPanelKind.Bookmarks ? ribbonActive : ribbonNormal;
-
-    }
-
     private void SyncEmptyStates()
     {
         Inspector.SyncEmptyStates();
@@ -876,221 +642,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
-    {
-        if (_allowCloseWithoutPrompt)
-        {
-            CleanupWebViews();
-            return;
-        }
-
-        // Always cancel first: the editors have to be flushed asynchronously
-        // before we know whether there are unsaved changes.
-        args.Cancel = true;
-        if (_isClosing)
-        {
-            return;
-        }
-
-        _isClosing = true;
-        try
-        {
-            await Task.Yield();
-            await _viewModel.FlushPendingEditsAsync();
-
-            _windowStateService.CaptureWindowState(this);
-            _viewModel.SettingsService.Current.WindowState.IsLeftPaneOpen = _viewModel.IsLeftPaneOpen;
-            _viewModel.SettingsService.Current.WindowState.IsRightPaneOpen = _viewModel.IsRightPaneOpen;
-            if (_viewModel.IsLeftPaneOpen && LeftPaneColumn.ActualWidth > MinSidePaneWidth)
-            {
-                _viewModel.SettingsService.Current.WindowState.LeftPaneWidth = LeftPaneColumn.ActualWidth;
-            }
-
-            if (_viewModel.IsRightPaneOpen && RightPaneColumn.ActualWidth > MinSidePaneWidth)
-            {
-                _viewModel.SettingsService.Current.WindowState.RightPaneWidth = RightPaneColumn.ActualWidth;
-            }
-
-            _viewModel.SaveSessionState();
-
-            var dirtyTabs = _viewModel.Tabs.Where(t => t.Kind == TabKind.Note && t.IsDirty).ToList();
-            if (dirtyTabs.Count > 0)
-            {
-                var dialog = new ContentDialog
-                {
-                    Title = ResourceHelper.GetString("Dialog_UnsavedTitle", "尚有未儲存的變更"),
-                    Content = $"目前有 {dirtyTabs.Count} 篇筆記尚未儲存，是否要儲存後再關閉？",
-                    PrimaryButtonText = ResourceHelper.GetString("Dialog_SaveAndClose", "儲存並關閉"),
-                    SecondaryButtonText = ResourceHelper.GetString("Dialog_DiscardChanges", "不儲存"),
-                    CloseButtonText = ResourceHelper.GetString("Action_Cancel", "取消"),
-                    DefaultButton = ContentDialogButton.Primary,
-                    XamlRoot = RootGrid.XamlRoot,
-                };
-
-                var result = await dialog.ShowAsync();
-                if (result == ContentDialogResult.None)
-                {
-                    return;
-                }
-
-                if (result == ContentDialogResult.Primary)
-                {
-                    foreach (var tab in dirtyTabs)
-                    {
-                        await _viewModel.SaveTabAsync(tab);
-                    }
-                }
-            }
-
-            await _viewModel.SettingsService.SaveAsync();
-
-            // Window.Close() does not raise AppWindow.Closing, so clean up here.
-            _allowCloseWithoutPrompt = true;
-            CleanupWebViews();
-            Close();
-        }
-        catch (Exception ex)
-        {
-            // Keep the window open so unsaved text is not lost.
-            _viewModel.ReportError("關閉前儲存", ex);
-        }
-        finally
-        {
-            _isClosing = false;
-        }
-    }
-
-    private void CleanupWebViews()
-    {
-        if (_appWindow is not null)
-        {
-            _appWindow.Closing -= OnAppWindowClosing;
-        }
-
-        EditorView.Cleanup();
-        SecondaryEditorView.Cleanup();
-        GlobalGraphView.Cleanup();
-        Inspector.LocalGraph.Cleanup();
-    }
-
     // --- Event Handlers: Navigation & Panes ---
 
     private async void OnNavigateBackClick(object sender, RoutedEventArgs e) => await _viewModel.NavigateBackAsync();
-
     private async void OnNavigateForwardClick(object sender, RoutedEventArgs e) => await _viewModel.NavigateForwardAsync();
-
-    private void OnLeftPaneSplitterPointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_viewModel.IsLeftPaneOpen)
-        {
-            return;
-        }
-
-        _isResizingLeftPane = true;
-        _resizeStartX = e.GetCurrentPoint(RootGrid).Position.X;
-        _resizeStartWidth = LeftPaneColumn.ActualWidth;
-        LeftPaneSplitter.CapturePointer(e.Pointer);
-        e.Handled = true;
-    }
-
-    private void OnLeftPaneSplitterPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_isResizingLeftPane)
-        {
-            return;
-        }
-
-        var delta = e.GetCurrentPoint(RootGrid).Position.X - _resizeStartX;
-        var width = Math.Clamp(_resizeStartWidth + delta, MinSidePaneWidth, MaxSidePaneWidth);
-        LeftPaneColumn.Width = new GridLength(width);
-        _viewModel.SettingsService.Current.WindowState.LeftPaneWidth = width;
-        e.Handled = true;
-    }
-
-    private void OnLeftPaneSplitterPointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_isResizingLeftPane)
-        {
-            return;
-        }
-
-        _isResizingLeftPane = false;
-        LeftPaneSplitter.ReleasePointerCapture(e.Pointer);
-        _ = _viewModel.SettingsService.SaveAsync();
-        e.Handled = true;
-    }
-
-    private void OnRightPaneSplitterPointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_viewModel.IsRightPaneOpen)
-        {
-            return;
-        }
-
-        _isResizingRightPane = true;
-        _resizeStartX = e.GetCurrentPoint(RootGrid).Position.X;
-        _resizeStartWidth = RightPaneColumn.ActualWidth;
-        RightPaneSplitter.CapturePointer(e.Pointer);
-        e.Handled = true;
-    }
-
-    private void OnRightPaneSplitterPointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_isResizingRightPane)
-        {
-            return;
-        }
-
-        var delta = e.GetCurrentPoint(RootGrid).Position.X - _resizeStartX;
-        var width = Math.Clamp(_resizeStartWidth - delta, MinSidePaneWidth, MaxSidePaneWidth);
-        RightPaneColumn.Width = new GridLength(width);
-        _viewModel.SettingsService.Current.WindowState.RightPaneWidth = width;
-        e.Handled = true;
-    }
-
-    private void OnRightPaneSplitterPointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_isResizingRightPane)
-        {
-            return;
-        }
-
-        _isResizingRightPane = false;
-        RightPaneSplitter.ReleasePointerCapture(e.Pointer);
-        _ = _viewModel.SettingsService.SaveAsync();
-        e.Handled = true;
-    }
-
-    private void OnToggleLeftPaneClick(object sender, RoutedEventArgs e) =>
-        _viewModel.IsLeftPaneOpen = !_viewModel.IsLeftPaneOpen;
-
-    private void OnToggleRightPaneClick(object sender, RoutedEventArgs e) =>
-        _viewModel.IsRightPaneOpen = !_viewModel.IsRightPaneOpen;
-
-    private void OnShowFilesPaneClick(object sender, RoutedEventArgs e)
-    {
-        _viewModel.ActiveLeftPanel = LeftPanelKind.Files;
-        _viewModel.IsLeftPaneOpen = true;
-    }
-
-    private void OnShowSearchPaneClick(object sender, RoutedEventArgs e)
-    {
-        _viewModel.ActiveLeftPanel = LeftPanelKind.Search;
-        _viewModel.IsLeftPaneOpen = true;
-        SearchPanel.FocusInput();
-    }
-
-    private void OnShowTagsPaneClick(object sender, RoutedEventArgs e)
-    {
-        _viewModel.ActiveLeftPanel = LeftPanelKind.Tags;
-        _viewModel.IsLeftPaneOpen = true;
-    }
-
-    private void OnShowBookmarksPaneClick(object sender, RoutedEventArgs e)
-    {
-        _viewModel.ActiveLeftPanel = LeftPanelKind.Bookmarks;
-        _viewModel.IsLeftPaneOpen = true;
-    }
 
     private async void OnToggleSplitViewClick(object sender, RoutedEventArgs e)
     {
@@ -1116,12 +671,10 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnCloseSplitViewClick(object sender, RoutedEventArgs e) => _viewModel.CloseSplitView();
-
     private async void OnDailyNoteClick(object sender, RoutedEventArgs e) => await _viewModel.OpenDailyNoteAsync();
     private void OnGlobalGraphClick(object sender, RoutedEventArgs e) => _viewModel.OpenOrFocusGlobalGraphTab();
     private void OnSettingsClick(object sender, RoutedEventArgs e) => _viewModel.OpenOrFocusSettingsTab();
     private void OnErrorInfoBarClosed(InfoBar sender, InfoBarClosedEventArgs args) => _viewModel.ErrorMessage = null;
-
     private void OnOpenLogClick(object sender, RoutedEventArgs e) => OpenFolder(AppPaths.LogDirectory);
 
     private void OpenFolder(string path)
@@ -1134,55 +687,6 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             _viewModel.ReportError("開啟資料夾", ex);
-        }
-    }
-
-    private async Task ShowCrashRecoveryNoticeAsync()
-    {
-        try
-        {
-            var reports = _recoveryService.GetPending();
-            if (reports.Count == 0)
-            {
-                return;
-            }
-
-            var latest = reports[^1];
-            var paths = reports.SelectMany(r => r.RelativePaths).ToList();
-            var message = paths.Count == 0
-                ? "MD筆記上次非預期關閉。當時沒有尚未儲存的筆記。"
-                : $"MD筆記上次非預期關閉。已為 {paths.Count} 篇尚未儲存的筆記另存副本，原筆記沒有被覆蓋：\n\n"
-                    + string.Join('\n', paths.Take(6).Select(p => $"• {p}"));
-            var dialog = new ContentDialog
-            {
-                Title = ResourceHelper.GetString("Dialog_RecoveryTitle", "上次非預期關閉"),
-                Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
-                PrimaryButtonText = paths.Count == 0
-                    ? ResourceHelper.GetString("MW_OpenLog.Content", "開啟記錄檔")
-                    : ResourceHelper.GetString("Dialog_RecoveryOpen", "開啟副本資料夾"),
-                CloseButtonText = ResourceHelper.GetString("Action_Close", "關閉"),
-                DefaultButton = ContentDialogButton.Primary,
-                XamlRoot = RootGrid.XamlRoot,
-            };
-
-            var result = await dialog.ShowAsync();
-            foreach (var report in reports)
-            {
-                _recoveryService.MarkReported(report);
-            }
-
-            if (result == ContentDialogResult.Primary)
-            {
-                // 多次當機時開上一層，才看得到全部副本。
-                var folder = paths.Count == 0 ? AppPaths.LogDirectory
-                    : reports.Count > 1 ? AppPaths.RecoveryDirectory
-                    : latest.FolderPath;
-                OpenFolder(folder);
-            }
-        }
-        catch (Exception ex)
-        {
-            _viewModel.ReportError("讀取當機復原資料", ex);
         }
     }
 
@@ -1214,5 +718,4 @@ public sealed partial class MainWindow : Window
     }
 
     private async void OnNewNoteClick(object sender, RoutedEventArgs e) => await FileExplorer.CreateNoteAsync();
-
 }

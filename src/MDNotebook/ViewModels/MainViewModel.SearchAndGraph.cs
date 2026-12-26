@@ -493,6 +493,12 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>目前尚未儲存的筆記內容，供當機復原使用。需在 UI 執行緒呼叫。</summary>
+    public IReadOnlyList<RecoveryNote> GetUnsavedNotes() =>
+        [.. Tabs
+            .Where(t => t.Kind == TabKind.Note && t.IsDirty && !string.IsNullOrEmpty(t.RelativePath))
+            .Select(t => new RecoveryNote(CurrentVaultPath, t.RelativePath!, t.Content))];
+
     private async Task ScheduleAutoSaveAsync(WorkspaceTabViewModel tab)
     {
         CancelAutoSave(tab);
